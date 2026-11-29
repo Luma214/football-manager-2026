@@ -1,5 +1,5 @@
 /* FOOTBALL MANAGER 2026/27
-   Aktualizácia – prehľadné zobrazenie zostavy, lavičky a rezerv
+   Aktualizácia – moderný kompaktný dizajn zostavy, lavičky a rezerv
 */
 (function () {
   'use strict';
@@ -14,6 +14,18 @@
       '"': '&quot;',
       "'": '&#39;'
     }[c]));
+  }
+
+  function shortName(fullName) {
+    const clean = String(fullName || '').trim();
+    if (clean.length <= 13) return clean;
+    const parts = clean.split(/\s+/);
+    if (parts.length >= 2) {
+      const last = parts[parts.length - 1];
+      if (last.length <= 13) return last;
+      return parts[0][0] + '. ' + last;
+    }
+    return clean;
   }
 
   function calcAge(birthdate) {
@@ -86,6 +98,21 @@
     };
   }
 
+  const rowMap = {
+    '4-3-3': [1, 4, 3, 3],
+    '4-2-3-1': [1, 4, 2, 3, 1],
+    '4-4-2': [1, 4, 4, 2],
+    '4-1-4-1': [1, 4, 1, 4, 1],
+    '4-3-2-1': [1, 4, 3, 2, 1],
+    '4-2-2-2': [1, 4, 2, 2, 2],
+    '3-4-3': [1, 3, 4, 3],
+    '3-5-2': [1, 3, 5, 2],
+    '5-3-2': [1, 5, 3, 2],
+    '5-2-3': [1, 5, 2, 3],
+    '4-5-1': [1, 4, 5, 1],
+    '4-1-2-1-2': [1, 4, 1, 2, 1, 2]
+  };
+
   function normPos(pos) {
     const k = String(pos || '').trim().toUpperCase().replace(/[_-]+/g, ' ');
     const map = {
@@ -134,16 +161,11 @@
     return state.players.filter(p => p.club === state.club);
   }
 
-  function getRoles() {
-    const forms = (typeof FORMATIONS !== 'undefined' && FORMATIONS) || {};
-    const list = forms[state.formation] || forms['4-3-3'] || ['GK','LB','CB','CB','RB','CDM','CM','CM','LW','ST','RW'];
-    return list.slice(0, 11);
-  }
-
   window.resetLineup = function () {
     if (typeof state === 'undefined' || !state) return;
     const squad = getClubSquad().slice();
-    const roles = getRoles();
+    const forms = (typeof FORMATIONS !== 'undefined' && FORMATIONS) || {};
+    const roles = (forms[state.formation] || forms['4-3-3'] || ['GK','LB','CB','CB','RB','CDM','CM','CM','LW','ST','RW']).slice(0, 11);
     const pool = squad.slice();
     const chosen = [];
 
@@ -157,116 +179,194 @@
       chosen.push(pool.shift().id);
     });
 
-    while (chosen.length < Math.min(11, squad.length)) {
-      const next = squad.find(p => !chosen.includes(p.id));
-      if (!next) break;
-      chosen.push(next.id);
-    }
-
     state.lineup = chosen;
     if (typeof selectedSlot !== 'undefined') selectedSlot = null;
   };
 
   const style = document.createElement('style');
   style.textContent = `
-    .lineup-grid {
-      display: grid;
-      grid-template-columns: 1fr;
-      gap: 8px;
-      margin: 10px 0;
+    .pitch {
+      position: relative;
+      background:
+        radial-gradient(circle at 50% 50%, rgba(255,255,255,0.08) 0, rgba(255,255,255,0.08) 42px, transparent 43px),
+        linear-gradient(180deg, #135436 0%, #196b45 50%, #135436 100%) !important;
+      border: 2px solid rgba(167, 243, 208, 0.45) !important;
+      border-radius: 16px !important;
+      padding: 12px 6px !important;
+      box-shadow: inset 0 0 28px rgba(0, 0, 0, 0.35);
+      overflow: hidden;
     }
-    .lineup-card {
+    .pitch::before {
+      content: "";
+      position: absolute;
+      left: 10px;
+      right: 10px;
+      top: 50%;
+      height: 1px;
+      background: rgba(255, 255, 255, 0.16);
+      pointer-events: none;
+    }
+    .pitch-row {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      justify-content: center;
+      align-items: stretch;
+      gap: 6px;
+      margin: 7px 0 !important;
+    }
+    .fm-card {
+      flex: 0 1 23%;
+      max-width: 96px;
+      min-width: 68px;
+      background: linear-gradient(160deg, rgba(16, 26, 38, 0.94), rgba(11, 19, 29, 0.96));
+      border: 1px solid rgba(124, 217, 170, 0.42);
+      border-radius: 11px;
+      padding: 6px 5px;
+      text-align: center;
+      cursor: pointer;
+      user-select: none;
+      transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.28);
+    }
+    .fm-card:active {
+      transform: scale(0.96);
+    }
+    .fm-card.selected {
+      border-color: #ffd166;
+      box-shadow: 0 0 0 2px rgba(255, 209, 102, 0.75), 0 6px 14px rgba(0, 0, 0, 0.4);
+      background: linear-gradient(160deg, #273422, #172219);
+    }
+    .fm-card.warn {
+      border-color: rgba(255, 190, 92, 0.65);
+    }
+    .fm-card-top {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 10px;
-      background: #102d22;
-      border: 1px solid #65b88b;
-      border-radius: 10px;
-      padding: 10px 12px;
+      gap: 3px;
+      margin-bottom: 3px;
     }
-    .lineup-card.selected {
-      outline: 3px solid #ffe27a;
-      background: #163d2e;
-    }
-    .lineup-meta {
-      min-width: 0;
-      flex: 1;
-    }
-    .lineup-top {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .lineup-role {
-      background: #1c7549;
-      color: #e9fff2;
+    .fm-role {
+      font-size: 9px;
       font-weight: 800;
-      font-size: 12px;
-      padding: 3px 8px;
-      border-radius: 6px;
+      letter-spacing: 0.3px;
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: rgba(64, 217, 138, 0.18);
+      color: #8ef2be;
     }
-    .lineup-name {
+    .fm-ovr {
+      font-size: 12px;
+      font-weight: 800;
+      color: #40d98a;
+    }
+    .fm-ovr.out {
+      color: #ffbe5c;
+    }
+    .fm-name {
+      font-size: 10.5px;
       font-weight: 700;
-      font-size: 14px;
-      color: #ffffff;
+      color: #f4f7fb;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      line-height: 1.25;
     }
-    .lineup-sub {
-      font-size: 12px;
-      color: #c5e6d4;
-      margin-top: 3px;
+    .fm-meta {
+      font-size: 9px;
+      color: #9fb0c7;
+      margin-top: 2px;
+      line-height: 1.1;
     }
-    .lineup-warn {
-      color: #ffd27a;
+    .fm-meta .warn-tag {
+      color: #ffbe5c;
       font-weight: 700;
     }
-    .lineup-action {
-      width: auto;
-      min-width: 96px;
-      margin: 0;
-      padding: 8px 10px;
-      font-size: 12px;
-      background: #d8f6e5;
-      color: #103b26;
-    }
-    .bench-row {
+    .fm-bench-item {
       display: flex;
-      justify-content: space-between;
       align-items: center;
-      gap: 10px;
-      background: var(--panel2);
-      border: 1px solid var(--border);
-      border-radius: 9px;
-      padding: 9px 11px;
-      margin: 6px 0;
+      justify-content: space-between;
+      gap: 8px;
+      background: rgba(27, 36, 53, 0.92);
+      border: 1px solid rgba(53, 67, 90, 0.95);
+      border-radius: 10px;
+      padding: 7px 10px;
+      margin: 5px 0;
     }
-    .bench-info {
+    .fm-bench-left {
+      display: flex;
+      align-items: center;
+      gap: 7px;
       min-width: 0;
       flex: 1;
     }
-    .bench-btn {
-      width: auto;
-      min-width: 112px;
-      margin: 0;
-      padding: 8px 10px;
+    .fm-bench-ovr {
+      min-width: 28px;
+      text-align: center;
       font-size: 12px;
+      font-weight: 800;
+      padding: 3px 5px;
+      border-radius: 6px;
+      background: rgba(64, 217, 138, 0.15);
+      color: #40d98a;
+    }
+    .fm-bench-pos {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: #111a29;
+      color: #c7d4e6;
+    }
+    .fm-bench-name {
+      font-size: 13px;
+      font-weight: 700;
+      color: #f4f6fb;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .fm-bench-age {
+      font-size: 11px;
+      color: #8fa0b8;
+      white-space: nowrap;
+    }
+    .fm-swap-btn {
+      width: auto !important;
+      margin: 0 !important;
+      padding: 6px 10px !important;
+      font-size: 11px !important;
+      border-radius: 8px !important;
+      background: #23334c !important;
+      color: #e6eefb !important;
+      border: 1px solid #3c5173 !important;
+      white-space: nowrap;
+    }
+    @media (max-width: 400px) {
+      .fm-card {
+        min-width: 62px;
+        padding: 5px 4px;
+      }
+      .fm-name {
+        font-size: 9.5px;
+      }
     }
   `;
   document.head.appendChild(style);
 
   window.playerButton = function (p) {
     const idStr = String(p.id).replace(/'/g, '&#39;');
-    const ageText = p.age ? ' • ' + esc(p.age) + ' r.' : '';
+    const ageStr = p.age ? esc(p.age) + ' r.' : '';
     return (
-      '<div class="bench-row">' +
-      '<div class="bench-info">' +
-      '<b>' + esc(p.name) + '</b> ' +
-      '<span class="pill">' + esc(p.pos) + '</span> ' +
-      '<span class="rating">OVR ' + esc(p.ovr) + '</span>' +
-      '<small>' + ageText + '</small>' +
-      '</div>' +
-      '<button class="dark bench-btn" onclick="swapPlayer(\'' + idStr + '\')">Vymeniť</button>' +
+      '<div class="fm-bench-item">' +
+        '<div class="fm-bench-left">' +
+          '<span class="fm-bench-ovr">' + esc(p.ovr) + '</span>' +
+          '<span class="fm-bench-pos">' + esc(p.pos) + '</span>' +
+          '<span class="fm-bench-name">' + esc(p.name) + '</span>' +
+          (ageStr ? '<span class="fm-bench-age">' + ageStr + '</span>' : '') +
+        '</div>' +
+        '<button class="fm-swap-btn" onclick="swapPlayer(\'' + idStr + '\')">Vymeniť</button>' +
       '</div>'
     );
   };
@@ -278,40 +378,46 @@
     const resEl = document.getElementById('reserves');
     if (!pitch || !benchEl || !resEl) return;
 
-    const roles = getRoles();
+    const forms = (typeof FORMATIONS !== 'undefined' && FORMATIONS) || {};
+    const roles = (forms[state.formation] || forms['4-3-3'] || ['GK','LB','CB','CB','RB','CDM','CM','CM','LW','ST','RW']).slice(0, 11);
     const lineup = Array.isArray(state.lineup) ? state.lineup : [];
+    const sizes = rowMap[state.formation] || [1, 4, 3, 3];
     const activeSlot = typeof selectedSlot !== 'undefined' ? selectedSlot : null;
 
-    let html = '<div class="lineup-grid">';
-    for (let slot = 0; slot < 11; slot++) {
-      const pid = lineup[slot];
-      const p = state.players.find(x => String(x.id) === String(pid));
-      const role = roles[slot] || 'CM';
-      const fit = fitRating(p, role);
-      const idStr = p ? String(p.id).replace(/'/g, '&#39;') : '';
-      const selectedClass = activeSlot === slot ? ' selected' : '';
-      const agePart = p && p.age ? ' • ' + esc(p.age) + ' r.' : '';
-      const origPart = p ? ' • pôv. OVR ' + esc(p.ovr) : '';
-      const warnPart = fit.warn ? ' • <span class="lineup-warn">⚠️ Iná pozícia</span>' : '';
+    let html = '';
+    let idx = 0;
 
-      html +=
-        '<div class="lineup-card' + selectedClass + '">' +
-        '<div class="lineup-meta">' +
-        '<div class="lineup-top">' +
-        '<span class="lineup-role">' + esc(role) + '</span>' +
-        '<span class="lineup-name">' + (p ? esc(p.name) : 'Voľné miesto') + '</span>' +
-        '<span class="rating">' + (p ? 'Poz. ' + esc(fit.val) : '-') + '</span>' +
-        '</div>' +
-        '<div class="lineup-sub">' +
-        (p ? (esc(p.pos) + agePart + origPart + warnPart) : 'Priraď hráča z lavičky') +
-        '</div>' +
-        '</div>' +
-        '<button class="lineup-action" onclick="swapPlayer(\'' + idStr + '\')">' +
-        (activeSlot === slot ? 'Zrušiť' : 'Vybrať') +
-        '</button>' +
-        '</div>';
-    }
-    html += '</div>';
+    sizes.forEach(count => {
+      html += '<div class="pitch-row">';
+      for (let i = 0; i < count && idx < 11; i++) {
+        const slot = idx++;
+        const pid = lineup[slot];
+        const p = state.players.find(x => String(x.id) === String(pid));
+        const role = roles[slot] || 'CM';
+        const fit = fitRating(p, role);
+        const idStr = p ? String(p.id).replace(/'/g, '&#39;') : '';
+        const isSel = activeSlot === slot;
+        const classes = 'fm-card' + (isSel ? ' selected' : '') + (fit.warn ? ' warn' : '');
+
+        const subLine = isSel
+          ? '<span class="warn-tag">Vybraný</span>'
+          : (fit.warn
+              ? '<span class="warn-tag">⚠️ ' + esc(p.pos) + '</span>'
+              : (p && p.age ? esc(p.age) + ' r.' : '—'));
+
+        html +=
+          '<div class="' + classes + '" onclick="swapPlayer(\'' + idStr + '\')">' +
+            '<div class="fm-card-top">' +
+              '<span class="fm-role">' + esc(role) + '</span>' +
+              '<span class="fm-ovr' + (fit.warn ? ' out' : '') + '">' + (p ? esc(fit.val) : '-') + '</span>' +
+            '</div>' +
+            '<div class="fm-name">' + (p ? esc(shortName(p.name)) : 'Voľné') + '</div>' +
+            '<div class="fm-meta">' + subLine + '</div>' +
+          '</div>';
+      }
+      html += '</div>';
+    });
+
     pitch.innerHTML = html;
 
     const bench = getClubSquad()
