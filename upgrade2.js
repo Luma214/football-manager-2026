@@ -1,9 +1,8 @@
 /* FOOTBALL MANAGER 2026/27 – UPDATE 2 (upgrade2.js)
-   Bezpečnejšia verzia:
-   - Prihlásenie pri každom otvorení + registrácia (unikátne meno, heslo bez obmedzení)
-   - 3 ukladacie sloty (Save 1–3) na účet: uložiť, načítať, vymazať
-   - Alternatívne pozície, potenciál (POT), asistencie (AST), priemerné hodnotenie (AVG)
-   - Predaj / prestupová listina / hosťovanie + Správy (ponuky: odsúhlasiť / neodsúhlasiť) + návrat do hry
+   - Jasný stav načítania databázy + ukážkový tím pri výpadku
+   - Rýchly výber klubu a formácie + stručná nápoveda na striedanie a lavičku
+   - Spätná väzba pri akciách (výmena, tréning, savy, prestupy) + mobilná čitateľnosť
+   - Prihlásenie/registrácia, 3 savy, ALT pozície, POT, AST, AVG, Predaj/Hosťovanie, Správy
 */
 (function () {
   'use strict';
@@ -11,13 +10,24 @@
   const USERS_KEY = 'fm26_u2_users_v1';
   const SAVES_KEY = 'fm26_u2_saves_v1';
 
-  let currentUser = null; // pri každom načítaní stránky sa vyžaduje prihlásenie
-  let activeView = null;  // 'sale' | 'inbox' | 'saves' | null
+  let currentUser = null;
+  let activeView = null;
+  let lastActionFeedback = '';
+  let dbStatusText = 'Kontrolujem databázu (zvyčajne do 2–5 s)...';
 
   function esc(v) {
     return String(v ?? '').replace(/[&<>"']/g, c => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
     }[c]));
+  }
+
+  function setFeedback(msg) {
+    lastActionFeedback = String(msg || '');
+    const bar = document.getElementById('u2-feedback-bar');
+    if (bar && lastActionFeedback) {
+      bar.textContent = lastActionFeedback;
+      bar.style.display = 'block';
+    }
   }
 
   function normKey(username) {
@@ -45,21 +55,21 @@
   }
 
   function getUsersMap() {
-    const map = loadJson(USERS_KEY, {});
-    return map && typeof map === 'object' ? map : {};
+    const m = loadJson(USERS_KEY, {});
+    return m && typeof m === 'object' ? m : {};
   }
 
-  function setUsersMap(map) {
-    saveJson(USERS_KEY, map);
+  function setUsersMap(m) {
+    saveJson(USERS_KEY, m);
   }
 
   function getSavesMap() {
-    const map = loadJson(SAVES_KEY, {});
-    return map && typeof map === 'object' ? map : {};
+    const m = loadJson(SAVES_KEY, {});
+    return m && typeof m === 'object' ? m : {};
   }
 
-  function setSavesMap(map) {
-    saveJson(SAVES_KEY, map);
+  function setSavesMap(m) {
+    saveJson(SAVES_KEY, m);
   }
 
   function normPos(pos) {
@@ -155,8 +165,56 @@
     return p;
   }
 
+  function createDemoPlayers() {
+    const sample = [
+      ['d1', 'Matej Kováč', 'GK', 25, 76],
+      ['d2', 'Lukáš Horváth', 'CB', 23, 75],
+      ['d3', 'Tomáš Šimko', 'CB', 27, 77],
+      ['d4', 'Filip Baláž', 'LB', 21, 74],
+      ['d5', 'Martin Kráľ', 'RB', 24, 76],
+      ['d6', 'Jakub Novotný', 'CDM', 22, 75],
+      ['d7', 'Samuel Tóth', 'CM', 25, 78],
+      ['d8', 'Patrik Varga', 'CAM', 20, 76],
+      ['d9', 'Dominik Urban', 'LW', 21, 77],
+      ['d10', 'Michal Hruška', 'RW', 23, 76],
+      ['d11', 'Adam Kováčik', 'ST', 24, 79],
+      ['d12', 'Róbert Polák', 'GK', 29, 71],
+      ['d13', 'Peter Gašpar', 'CB', 19, 72],
+      ['d14', 'Ondrej Bielik', 'CM', 20, 73],
+      ['d15', 'Marek Štefánik', 'LW', 26, 74],
+      ['d16', 'Erik Malík', 'ST', 18, 71],
+      ['d17', 'Dávid Cibula', 'RB', 28, 72],
+      ['d18', 'Juraj Farkaš', 'CDM', 26, 73]
+    ];
+    const club = (typeof state !== 'undefined' && state && state.club) ? state.club : 'Ukážkový klub';
+    return sample.map(([id, name, pos, age, ovr]) => hydratePlayer({
+      id,
+      name,
+      pos,
+      age,
+      ovr,
+      club,
+      price: 2500000
+    }));
+  }
+
+  function ensureDemoFallbackIfEmpty() {
+    if (typeof state === 'undefined' || !state) return;
+    if (!Array.isArray(state.players) || state.players.length === 0) {
+      if (!state.club) state.club = 'Ukážkový klub';
+      if (!state.formation) state.formation = '4-3-3';
+      state.players = createDemoPlayers();
+      state.lineup = state.players.slice(0, 11).map(p => p.id);
+      state.squadOrder = state.players.slice(11).map(p => p.id);
+      dbStatusText = 'Databáza sa nepodarila pripojiť — načítaný ukážkový tím pre okamžité hranie.';
+    } else {
+      dbStatusText = 'Databáza je pripravená.';
+    }
+  }
+
   function hydrateState() {
     if (typeof state === 'undefined' || !state) return;
+    ensureDemoFallbackIfEmpty();
     if (Array.isArray(state.players)) state.players.forEach(hydratePlayer);
     if (!Array.isArray(state.inboxOffers)) state.inboxOffers = [];
     if (!Number.isFinite(Number(state.lastOfferRound))) state.lastOfferRound = -1;
@@ -208,7 +266,6 @@
     return state.players.filter(p => p.club === state.club);
   }
 
-  // Serializácia aktuálneho stavu kariéry do ukladacieho slotu
   function buildSaveSnapshot() {
     if (typeof state === 'undefined' || !state) return null;
     hydrateState();
@@ -258,6 +315,7 @@
     if (!snap) return;
     savesMap[userKey][slotIdx] = snap;
     setSavesMap(savesMap);
+    setFeedback('Kariéra uložená do slotu Save ' + (slotIdx + 1) + '.');
     renderPanelContent();
   };
 
@@ -268,6 +326,7 @@
     const snap = savesMap[userKey] && savesMap[userKey][slotIdx];
     if (!snap) return;
     applySaveSnapshot(snap);
+    setFeedback('Načítaný slot Save ' + (slotIdx + 1) + ' (' + (snap.club || 'Klub') + ').');
     window.u2ClosePanel();
   };
 
@@ -278,6 +337,7 @@
     if (!savesMap[userKey]) return;
     savesMap[userKey][slotIdx] = null;
     setSavesMap(savesMap);
+    setFeedback('Slot Save ' + (slotIdx + 1) + ' bol vymazaný.');
     renderPanelContent();
   };
 
@@ -345,6 +405,8 @@
     if (status === 'listed' || status === 'loan') {
       generateOffersIfNeeded();
     }
+    const label = status === 'listed' ? 'prestupovú listinu' : status === 'loan' ? 'hosťovanie' : 'základný káder';
+    setFeedback('Hráč ' + p.name + ' presunutý na: ' + label + '.');
     renderPanelContent();
   };
 
@@ -370,6 +432,7 @@
         if (Array.isArray(state.squadOrder)) {
           state.squadOrder = state.squadOrder.filter(id => String(id) !== String(offer.playerId));
         }
+        setFeedback('Ponuka prijatá: ' + offer.playerName + ' prestúpil do ' + offer.club + '.');
       } else if (offer.type === 'loan') {
         if (player) {
           player.loanedTo = offer.club;
@@ -378,6 +441,7 @@
         if (Array.isArray(state.lineup)) {
           state.lineup = state.lineup.filter(id => String(id) !== String(offer.playerId));
         }
+        setFeedback('Ponuka prijatá: ' + offer.playerName + ' odchádza na hosťovanie do ' + offer.club + '.');
       }
 
       if (typeof window.renderAll === 'function') {
@@ -385,6 +449,7 @@
       }
     } else {
       offer.status = 'rejected';
+      setFeedback('Ponuka klubu ' + offer.club + ' na hráča ' + offer.playerName + ' bola zamietnutá.');
     }
 
     renderPanelContent();
@@ -393,8 +458,16 @@
   function setBaseGameHidden(hidden) {
     const panel = document.getElementById('u2-panel');
     const topBar = document.getElementById('u2-topbar');
+    const fbBar = document.getElementById('u2-feedback-bar');
     document.body.querySelectorAll(':scope > *').forEach(el => {
-      if (el === panel || el === topBar || el.id === 'u2-auth-overlay' || el.tagName === 'SCRIPT' || el.tagName === 'STYLE') {
+      if (
+        el === panel ||
+        el === topBar ||
+        el === fbBar ||
+        el.id === 'u2-auth-overlay' ||
+        el.tagName === 'SCRIPT' ||
+        el.tagName === 'STYLE'
+      ) {
         return;
       }
       if (hidden) {
@@ -467,7 +540,7 @@
         '<div class="u2-box">' +
           backHeader +
           '<h3>🏷️ Predaj, listina a hosťovanie</h3>' +
-          '<p class="u2-hint">Vyber hráčov, ktorých chceš dať na prestupovú listinu alebo na hosťovanie.</p>' +
+          '<p class="u2-hint">Tip: Klikni na Prestup alebo Hosťovanie. Ak príde ponuka, nájdeš ju v Správach.</p>' +
           mine.map(p => {
             const st = p.transferStatus || 'none';
             const statusText =
@@ -531,7 +604,7 @@
         '<div class="u2-box">' +
           backHeader +
           '<h3>💾 Savy účtu: ' + esc(currentUser) + '</h3>' +
-          '<p class="u2-hint">Máš k dispozícii 3 ukladacie sloty. Save môžeš kedykoľvek uložiť, načítať alebo vymazať.</p>' +
+          '<p class="u2-hint">3 sloty na ukladanie, načítanie alebo vymazanie kariéry.</p>' +
           [0, 1, 2].map(idx => {
             const s = slots[idx];
             return (
@@ -556,6 +629,7 @@
   }
 
   function showAuthOverlay() {
+    ensureDemoFallbackIfEmpty();
     let overlay = document.getElementById('u2-auth-overlay');
     if (!overlay) {
       overlay = document.createElement('div');
@@ -567,7 +641,8 @@
     overlay.innerHTML =
       '<div class="u2-auth-card">' +
         '<h2>Football Manager 2026/27</h2>' +
-        '<p class="u2-auth-sub">Pre vstup do hry sa prihlás alebo sa zaregistruj. Každý používateľ má 3 vlastné savy.</p>' +
+        '<p class="u2-auth-db">' + esc(dbStatusText) + '</p>' +
+        '<p class="u2-auth-sub">Prihlás sa alebo sa zaregistruj. Každý účet má 3 vlastné savy.</p>' +
         '<div class="u2-auth-tabs">' +
           '<button type="button" id="u2-mode-login" class="u2-mode-btn active">Prihlásiť sa</button>' +
           '<button type="button" id="u2-mode-reg" class="u2-mode-btn">Registrovať sa</button>' +
@@ -616,14 +691,12 @@
           msgBox.textContent = 'Tento používateľ už existuje.';
           return;
         }
-        users[key] = {
-          username: rawUser,
-          password: pass
-        };
+        users[key] = { username: rawUser, password: pass };
         setUsersMap(users);
         currentUser = rawUser;
         overlay.style.display = 'none';
         hydrateState();
+        setFeedback('Účet ' + rawUser + ' bol vytvorený. Vyber klub a formáciu a môžeš hrať.');
         if (typeof window.renderAll === 'function') {
           try { window.renderAll(); } catch (e) {}
         }
@@ -640,11 +713,29 @@
         currentUser = account.username || rawUser;
         overlay.style.display = 'none';
         hydrateState();
+        setFeedback('Prihlásený ako ' + currentUser + '. Kliknutím na hráčov ich vymeníš medzi ihriskom, lavičkou a rezervou.');
         if (typeof window.renderAll === 'function') {
           try { window.renderAll(); } catch (e) {}
         }
       }
     });
+  }
+
+  function ensureQuickStartAndHelp() {
+    const teamTab = document.getElementById('tab-team') || document.getElementById('team');
+    if (!teamTab || teamTab.querySelector('.u2-quickstart-box')) return;
+
+    const clubSelect = document.querySelector('#tab-team select[id*="club"], select[id*="club"]');
+    const formSelect = document.querySelector('#tab-team select[id*="form"], select[id*="form"]');
+
+    const box = document.createElement('div');
+    box.className = 'u2-quickstart-box';
+    box.innerHTML =
+      '<div class="u2-qs-title">Rýchly štart a nápoveda</div>' +
+      '<div class="u2-qs-help">Vyber klub a formáciu, skontroluj zostavu a kliknutím na dvoch hráčov ich prehoď medzi základnou zostavou, striedačkou a rezervným tímom.</div>' +
+      (clubSelect || formSelect ? '<div class="u2-qs-note">Rýchly výber klubu a formácie je dostupný priamo pri tíme nižšie.</div>' : '');
+
+    teamTab.insertBefore(box, teamTab.firstChild);
   }
 
   function ensureTopBar() {
@@ -661,12 +752,17 @@
 
     document.body.insertBefore(bar, document.body.firstChild);
 
+    const fb = document.createElement('div');
+    fb.id = 'u2-feedback-bar';
+    fb.className = 'u2-feedback-bar';
+    fb.style.display = 'none';
+    bar.insertAdjacentElement('afterend', fb);
+
     const panel = document.createElement('div');
     panel.id = 'u2-panel';
     panel.style.display = 'none';
-    bar.insertAdjacentElement('afterend', panel);
+    fb.insertAdjacentElement('afterend', panel);
 
-    // Keď používateľ klikne na pôvodné tlačidlá v hre, zavrieme náš panel
     document.addEventListener('click', ev => {
       const btn = ev.target.closest('button, a, [role="tab"]');
       if (!btn || !activeView) return;
@@ -705,6 +801,9 @@
 
   const style = document.createElement('style');
   style.textContent = `
+    * { max-width: 100%; box-sizing: border-box; }
+    html, body { overflow-x: hidden; }
+    table { display: block; width: 100%; overflow-x: auto; }
     #u2-auth-overlay {
       position: fixed;
       inset: 0;
@@ -725,221 +824,100 @@
       color: #f2f6fc;
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
     }
-    .u2-auth-card h2 {
-      margin: 0 0 6px;
-      font-size: 18px;
+    .u2-auth-card h2 { margin: 0 0 6px; font-size: 18px; }
+    .u2-auth-db {
+      margin: 0 0 8px;
+      padding: 6px 8px;
+      border-radius: 7px;
+      background: rgba(56, 217, 137, 0.12);
+      color: #8df0be;
+      font-size: 11.5px;
     }
-    .u2-auth-sub {
-      margin: 0 0 12px;
-      font-size: 12px;
-      color: #9cb0c9;
-    }
-    .u2-auth-tabs {
-      display: flex;
-      gap: 6px;
-      margin-bottom: 12px;
-    }
+    .u2-auth-sub { margin: 0 0 12px; font-size: 12px; color: #9cb0c9; }
+    .u2-auth-tabs { display: flex; gap: 6px; margin-bottom: 12px; }
     .u2-mode-btn {
-      flex: 1;
-      padding: 8px;
-      border-radius: 8px;
-      border: 1px solid #3c5378;
-      background: #1a273b;
-      color: #dce7f7;
-      font-weight: 700;
-      font-size: 12px;
-      cursor: pointer;
+      flex: 1; padding: 8px; border-radius: 8px; border: 1px solid #3c5378;
+      background: #1a273b; color: #dce7f7; font-weight: 700; font-size: 12px; cursor: pointer;
     }
-    .u2-mode-btn.active {
-      background: #227c51;
-      border-color: #46d392;
-      color: #fff;
-    }
-    .u2-lbl {
-      display: block;
-      font-size: 12px;
-      margin: 8px 0 4px;
-      color: #c7d6eb;
-    }
+    .u2-mode-btn.active { background: #227c51; border-color: #46d392; color: #fff; }
+    .u2-lbl { display: block; font-size: 12px; margin: 8px 0 4px; color: #c7d6eb; }
     .u2-inp {
-      width: 100%;
-      box-sizing: border-box;
-      padding: 9px 10px;
-      border-radius: 8px;
-      border: 1px solid #3c5378;
-      background: #0d1420;
-      color: #fff;
-      font-size: 13px;
+      width: 100%; padding: 9px 10px; border-radius: 8px; border: 1px solid #3c5378;
+      background: #0d1420; color: #fff; font-size: 13px;
     }
-    .u2-auth-msg {
-      min-height: 18px;
-      margin-top: 8px;
-      font-size: 12px;
-      font-weight: 700;
-      color: #ff8596;
-    }
+    .u2-auth-msg { min-height: 18px; margin-top: 8px; font-size: 12px; font-weight: 700; color: #ff8596; }
     .u2-auth-submit {
-      width: 100%;
-      margin-top: 8px;
-      padding: 10px;
-      border-radius: 9px;
-      border: none;
-      background: #27a368;
-      color: #07170f;
-      font-weight: 800;
-      font-size: 14px;
-      cursor: pointer;
+      width: 100%; margin-top: 8px; padding: 10px; border-radius: 9px; border: none;
+      background: #27a368; color: #07170f; font-weight: 800; font-size: 14px; cursor: pointer;
     }
     .u2-topbar {
-      display: flex;
-      gap: 6px;
-      padding: 8px 10px;
-      flex-wrap: wrap;
-      background: rgba(11, 17, 27, 0.9);
-      border-bottom: 1px solid #263752;
+      display: flex; gap: 6px; padding: 8px 10px; flex-wrap: wrap;
+      background: rgba(11, 17, 27, 0.92); border-bottom: 1px solid #263752;
     }
     .u2-top-btn {
-      flex: 1 1 110px;
-      padding: 7px 9px;
-      border-radius: 8px;
-      border: 1px solid #394f73;
-      background: #192538;
-      color: #f0f5fc;
-      font-size: 11.5px;
-      font-weight: 700;
-      cursor: pointer;
+      flex: 1 1 110px; padding: 7px 9px; border-radius: 8px; border: 1px solid #394f73;
+      background: #192538; color: #f0f5fc; font-size: 11.5px; font-weight: 700; cursor: pointer;
     }
-    .u2-top-btn.active {
-      background: #227c51;
-      border-color: #46d392;
+    .u2-top-btn.active { background: #227c51; border-color: #46d392; }
+    .u2-top-btn.out { flex: 0 0 auto; background: #2d1b22; border-color: #693442; color: #ff9aa8; }
+    .u2-feedback-bar {
+      margin: 6px 10px 0; padding: 7px 10px; border-radius: 8px;
+      background: rgba(56, 217, 137, 0.14); border: 1px solid rgba(56, 217, 137, 0.35);
+      color: #b7f5d6; font-size: 12px; font-weight: 600;
     }
-    .u2-top-btn.out {
-      flex: 0 0 auto;
-      background: #2d1b22;
-      border-color: #693442;
-      color: #ff9aa8;
+    .u2-quickstart-box {
+      margin: 8px 0; padding: 10px 12px; border-radius: 10px;
+      background: #152033; border: 1px solid #2d4263; color: #e8f0fa;
     }
-    #u2-panel {
-      padding: 10px;
-    }
+    .u2-qs-title { font-size: 13px; font-weight: 800; margin-bottom: 4px; color: #6ae8a8; }
+    .u2-qs-help { font-size: 12px; color: #b8c8de; line-height: 1.4; }
+    .u2-qs-note { font-size: 11px; color: #8fa4c2; margin-top: 4px; }
+    #u2-panel { padding: 10px; }
     .u2-panel-top {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-      margin-bottom: 10px;
-      padding-bottom: 8px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.1);
     }
     .u2-back-btn {
-      padding: 6px 11px;
-      border-radius: 8px;
-      border: 1px solid #4d6b9c;
-      background: #223452;
-      color: #fff;
-      font-size: 12px;
-      font-weight: 700;
-      cursor: pointer;
+      padding: 6px 11px; border-radius: 8px; border: 1px solid #4d6b9c;
+      background: #223452; color: #fff; font-size: 12px; font-weight: 700; cursor: pointer;
     }
     .u2-budget-pill {
-      padding: 4px 8px;
-      border-radius: 7px;
-      background: rgba(56, 217, 137, 0.16);
-      color: #5ce8a0;
-      font-size: 11.5px;
-      font-weight: 700;
+      padding: 4px 8px; border-radius: 7px; background: rgba(56, 217, 137, 0.16);
+      color: #5ce8a0; font-size: 11.5px; font-weight: 700;
     }
     .u2-box {
-      background: #141e2e;
-      border: 1px solid #2b3d59;
-      border-radius: 12px;
-      padding: 12px;
-      color: #f2f6fc;
+      background: #141e2e; border: 1px solid #2b3d59; border-radius: 12px;
+      padding: 12px; color: #f2f6fc;
     }
-    .u2-box h3 {
-      margin: 0 0 4px;
-      font-size: 15px;
-    }
-    .u2-hint {
-      margin: 0 0 10px;
-      font-size: 12px;
-      color: #9cb0c9;
-    }
+    .u2-box h3 { margin: 0 0 4px; font-size: 15px; }
+    .u2-hint { margin: 0 0 10px; font-size: 12px; color: #9cb0c9; }
     .u2-item {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-      padding: 8px;
-      margin: 6px 0;
-      border-radius: 9px;
-      background: #1b283d;
-      border: 1px solid #2d4161;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      flex-wrap: wrap; padding: 8px; margin: 6px 0; border-radius: 9px;
+      background: #1b283d; border: 1px solid #2d4161;
     }
-    .u2-item-main {
-      flex: 1;
-      min-width: 180px;
-    }
+    .u2-item-main { flex: 1; min-width: 160px; }
     .u2-chip {
-      font-size: 10px;
-      padding: 2px 6px;
-      border-radius: 5px;
-      background: #0d1420;
-      color: #bfd0e8;
+      font-size: 10px; padding: 2px 6px; border-radius: 5px;
+      background: #0d1420; color: #bfd0e8;
     }
-    .u2-pot {
-      font-size: 11px;
-      font-weight: 700;
-      color: #5ce8a0;
-    }
-    .u2-sub {
-      font-size: 11px;
-      color: #a4b6cf;
-      margin-top: 3px;
-    }
-    .u2-item-btns {
-      display: flex;
-      gap: 5px;
-      flex-wrap: wrap;
-    }
+    .u2-pot { font-size: 11px; font-weight: 700; color: #5ce8a0; }
+    .u2-sub { font-size: 11px; color: #a4b6cf; margin-top: 3px; }
+    .u2-item-btns { display: flex; gap: 5px; flex-wrap: wrap; }
     .u2-act {
-      padding: 6px 9px;
-      border-radius: 7px;
-      border: 1px solid #48628c;
-      background: #273854;
-      color: #fff;
-      font-size: 11px;
-      font-weight: 700;
-      cursor: pointer;
+      padding: 6px 9px; border-radius: 7px; border: 1px solid #48628c;
+      background: #273854; color: #fff; font-size: 11px; font-weight: 700; cursor: pointer;
     }
-    .u2-act.on {
-      background: #237e53;
-      border-color: #46d392;
-    }
-    .u2-act.ghost {
-      background: transparent;
-    }
-    .u2-act.ok {
-      background: #1e784b;
-      border-color: #3cd084;
-    }
-    .u2-act.no {
-      background: #782632;
-      border-color: #d45567;
-    }
+    .u2-act.on { background: #237e53; border-color: #46d392; }
+    .u2-act.ghost { background: transparent; }
+    .u2-act.ok { background: #1e784b; border-color: #3cd084; }
+    .u2-act.no { background: #782632; border-color: #d45567; }
     .st-ok { color: #5ce8a0; font-weight: 700; }
     .st-no { color: #ff7b8e; font-weight: 700; }
     .st-wait { color: #ffd166; font-weight: 700; }
     .u2-squad-stats {
-      display: inline-block;
-      margin-left: 6px;
-      padding: 2px 6px;
-      border-radius: 6px;
-      font-size: 10px;
-      font-weight: 700;
-      background: rgba(92, 232, 160, 0.14);
-      color: #9bf2c6;
+      display: inline-block; margin-left: 6px; padding: 2px 6px; border-radius: 6px;
+      font-size: 10px; font-weight: 700; background: rgba(92, 232, 160, 0.14); color: #9bf2c6;
     }
   `;
   document.head.appendChild(style);
@@ -953,12 +931,30 @@
     };
   }
 
+  const prevRenderTeam = window.renderTeam;
+  if (typeof prevRenderTeam === 'function') {
+    window.renderTeam = function (...args) {
+      hydrateState();
+      ensureQuickStartAndHelp();
+      return prevRenderTeam.apply(this, args);
+    };
+  }
+
   const prevRenderSquad = window.renderSquad;
   if (typeof prevRenderSquad === 'function') {
     window.renderSquad = function () {
       hydrateState();
       prevRenderSquad();
       enhanceSquadDisplay();
+    };
+  }
+
+  const prevSwap = window.swapPlayer;
+  if (typeof prevSwap === 'function') {
+    window.swapPlayer = function (...args) {
+      const res = prevSwap.apply(this, args);
+      setFeedback('Zmena v zostave bola vykonaná.');
+      return res;
     };
   }
 
@@ -981,6 +977,7 @@
         pl.avgRating = Number((pl.ratingSum / pl.apps).toFixed(2));
       });
       generateOffersIfNeeded();
+      setFeedback('Zápas bol odohraný a štatistiky hráčov boli aktualizované.');
       return res;
     };
   }
@@ -988,6 +985,7 @@
   function boot() {
     ensureTopBar();
     hydrateState();
+    ensureQuickStartAndHelp();
     enhanceSquadDisplay();
     showAuthOverlay();
   }
