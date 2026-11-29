@@ -86,6 +86,7 @@
     return Math.max(100000, Math.round(raw / 100000) * 100000);
   };
 
+  // Zachováme pôvodnú databázu a upravíme údaje hráčov po jej načítaní.
   const originalConvertPlayers = window.convertPlayers;
 
   if (typeof originalConvertPlayers === 'function') {
@@ -128,6 +129,7 @@
     };
   }
 
+  // Rozloženie hráčov podľa zvolenej formácie.
   const formationRows = {
     '4-3-3': [1, 4, 3, 3],
     '4-2-3-1': [1, 4, 2, 3, 1],
@@ -228,205 +230,33 @@
     };
   }
 
+  // Bezpečné automatické vyberanie jedenástky podľa vhodnosti na pozície.
   window.resetLineup = function () {
-    if (!state || typeof window.myPlayers !== 'function') return;
-    const available = window.myPlayers().slice();
-    const roles = (window.FORMATIONS && window.FORMATIONS[state.formation]) ||
-      (window.FORMATIONS && window.FORMATIONS['4-3-3']) || [];
+    if (!state || !Array.isArray(state.players)) return;
+    const squad = (typeof window.myPlayers === 'function'
+      ? window.myPlayers()
+      : state.players.filter(p => p.club === state.club)
+    ).slice();
+
+    const formMap = window.FORMATIONS || {};
+    const roles = formMap[state.formation] || formMap['4-3-3'] || [];
     const chosen = [];
 
-    roles.forEach(role => {
-      if (!available.length) return;
-      available.sort((a, b) => {
-        const scoreA = roleRating(a, role).rating;
-        const scoreB = roleRating(b, role).rating;
-        return scoreB - scoreA || b.ovr - a.ovr;
+    if (roles.length) {
+      const available = squad.slice();
+      roles.forEach(role => {
+        if (!available.length) return;
+        available.sort((a, b) => {
+          const scoreA = roleRating(a, role).rating;
+          const scoreB = roleRating(b, role).rating;
+          return (Number(scoreB) || 0) - (Number(scoreA) || 0) || (Number(b.ovr) || 0) - (Number(a.ovr) || 0);
+        });
+        chosen.push(available.shift().id);
       });
-      chosen.push(available.shift().id);
-    });
+    } else {
+      chosen.push(...squad.sort((a, b) => (Number(b.ovr) || 0) - (Number(a.ovr) || 0)).slice(0, 11).map(p => p.id));
+    }
 
     state.lineup = chosen;
     window.selectedSlot = null;
   };
-
-  const style = document.createElement('style');
-  style.textContent = `
-    .pitch-row {
-      align-items: stretch;
-      gap: 6px;
-      margin: 9px 0;
-    }
-    .slot {
-      min-height: 91px;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      align-items: center;
-      gap: 3px;
-      padding: 7px 4px;
-      font-size: 11px;
-    }
-    .slot .slot-role {
-      font-size: 11px;
-      font-weight: 800;
-      color: #b9f4d0;
-    }
-    .slot .slot-name {
-      font-size: 10px;
-      line-height: 1.2;
-      overflow-wrap: anywhere;
-    }
-    .slot .slot-age {
-      font-size: 9px;
-      color: #c5d4ca;
-    }
-    .slot .slot-rating {
-      font-size: 15px;
-      font-weight: 800;
-      color: #b8ffd4;
-    }
-    .slot .slot-rating.out {
-      color: #ffd27a;
-    }
-    .slot .position-warning {
-      font-size: 10px;
-      color: #ffd27a;
-      font-weight: 700;
-    }
-    .slot button {
-      margin: 2px 0 0;
-      padding: 5px 2px;
-    }
-    .player .player-age {
-      font-size: 11px;
-      color: var(--muted);
-      margin-left: 5px;
-    }
-    @media(max-width:520px) {
-      .slot {
-        min-height: 88px;
-        padding: 5px 2px;
-      }
-      .slot .slot-name {
-        font-size: 9px;
-      }
-      .slot button {
-        font-size: 9px;
-      }
-    }
-  `;
-  document.head.appendChild(style);
-
-  window.renderTeam = function () {
-    if (!state || typeof window.$ !== 'function') return;
-
-    const roles = (window.FORMATIONS && window.FORMATIONS[state.formation]) ||
-      (window.FORMATIONS && window.FORMATIONS['4-3-3']) || [];
-
-    const players = state.lineup.map(id =>
-      state.players.find(p => p.id === id)
-    );
-
-    const sizes = formationRows[state.formation] || [1, 4, 3, 3];
-
-    let html = '';
-    let index = 0;
-
-    sizes.forEach(count => {
-      html += '<div class="pitch-row">';
-
-      for (let n = 0; n < count && index < 11; n++) {
-        const slot = index++;
-        const p = players[slot];
-        const role = roles[slot] || 'CM';
-        const result = roleRating(p, role);
-
-        const warning = result.warning
-          ? '<div class="position-warning">⚠️ Nevhodná pozícia</div>'
-          : '';
-
-        const isSelected = window.selectedSlot === slot;
-
-        html += `
-          <div class="slot ${isSelected ? 'selected' : ''}">
-            <div class="slot-role">${safeEscape(role)}</div>
-            <div class="slot-name">
-              ${p ? safeEscape(p.name) : 'Voľné miesto'}
-            </div>
-            ${p ? `
-              <div class="slot-age">
-                ${p.age ? p.age + ' rokov' : 'Vek neznámy'}
-              </div>
-            ` : ''}
-            <div class="slot-rating ${result.warning ? 'out' : ''}">
-              ${p ? result.rating : '—'}
-            </div>
-            ${warning}
-            <button onclick="swapPlayer('${p ? String(p.id).replace(/'/g, '&#39;') : ''}')">
-              Vybrať
-            </button>
-          </div>
-        `;
-      }
-
-      html += '</div>';
-    });
-
-    window.$('pitch-players').innerHTML = html;
-
-    const bench = window.myPlayers()
-      .filter(p => !state.lineup.includes(p.id))
-      .sort((a, b) => b.ovr - a.ovr);
-
-    window.$('bench').innerHTML =
-      bench.slice(0, 7).map(p => window.playerButton(p)).join('') ||
-      "<p class='muted'>Lavička je prázdna.</p>";
-
-    window.$('reserves').innerHTML =
-      bench.slice(7).map(p => window.playerButton(p)).join('') ||
-      "<p class='muted'>Žiadni ďalší hráči.</p>";
-  };
-
-  window.playerButton = function (p) {
-    return `
-      <div class="player">
-        <b>${safeEscape(p.name)}</b>
-        <span class="pill">${safeEscape(p.pos)}</span>
-        <span class="rating">${p.ovr}</span>
-        <span class="player-age">
-          ${p.age ? p.age + ' rokov' : 'Vek neznámy'}
-        </span>
-        <button class="dark"
-          onclick="swapPlayer('${String(p.id).replace(/'/g, '&#39;')}')">
-          Vybrať / vymeniť
-        </button>
-      </div>
-    `;
-  };
-
-  const originalRenderSquad = window.renderSquad;
-  if (typeof originalRenderSquad === 'function') {
-    window.renderSquad = function () {
-      if (state && typeof window.myPlayers === 'function') {
-        window.myPlayers().forEach(p => {
-          p.price = window.estimateValue(p);
-        });
-      }
-      originalRenderSquad();
-    };
-  }
-
-  const originalRenderMarket = window.renderMarket;
-  if (typeof originalRenderMarket === 'function') {
-    window.renderMarket = function () {
-      if (state) {
-        state.players.forEach(p => {
-          p.price = window.estimateValue(p);
-        });
-      }
-      originalRenderMarket();
-    };
-  }
-
-  console.info('Football Manager: aktualizácia zostáv a hráčov načítaná.');
-})();
