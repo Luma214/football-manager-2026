@@ -1,5 +1,5 @@
 /* FOOTBALL MANAGER 2026/27
-   Aktualizácia – moderný kompaktný dizajn zostavy, lavičky a rezerv
+   Aktualizácia – rovnaké malé kocky, vrstvy formácie a rýchle striedanie
 */
 (function () {
   'use strict';
@@ -16,16 +16,13 @@
     }[c]));
   }
 
-  function shortName(fullName) {
+  function lastOrShortName(fullName) {
     const clean = String(fullName || '').trim();
-    if (clean.length <= 13) return clean;
+    if (!clean) return 'Voľné';
     const parts = clean.split(/\s+/);
-    if (parts.length >= 2) {
-      const last = parts[parts.length - 1];
-      if (last.length <= 13) return last;
-      return parts[0][0] + '. ' + last;
-    }
-    return clean;
+    const last = parts[parts.length - 1];
+    if (last.length <= 11) return last;
+    return clean.slice(0, 10) + '…';
   }
 
   function calcAge(birthdate) {
@@ -98,21 +95,6 @@
     };
   }
 
-  const rowMap = {
-    '4-3-3': [1, 4, 3, 3],
-    '4-2-3-1': [1, 4, 2, 3, 1],
-    '4-4-2': [1, 4, 4, 2],
-    '4-1-4-1': [1, 4, 1, 4, 1],
-    '4-3-2-1': [1, 4, 3, 2, 1],
-    '4-2-2-2': [1, 4, 2, 2, 2],
-    '3-4-3': [1, 3, 4, 3],
-    '3-5-2': [1, 3, 5, 2],
-    '5-3-2': [1, 5, 3, 2],
-    '5-2-3': [1, 5, 2, 3],
-    '4-5-1': [1, 4, 5, 1],
-    '4-1-2-1-2': [1, 4, 1, 2, 1, 2]
-  };
-
   function normPos(pos) {
     const k = String(pos || '').trim().toUpperCase().replace(/[_-]+/g, ' ');
     const map = {
@@ -161,11 +143,64 @@
     return state.players.filter(p => p.club === state.club);
   }
 
+  function getFormationRoles() {
+    const forms = (typeof FORMATIONS !== 'undefined' && FORMATIONS) || {};
+    const list = forms[state.formation] || forms['4-3-3'] || ['GK','LB','CB','CB','RB','CDM','CM','CM','LW','ST','RW'];
+    return list.slice(0, 11);
+  }
+
+  // Rozdelenie 11 slotov do vizuálnych línií podľa formácie (aby CAM/ofenzíva boli vyššie než CDM/CM).
+  function getLineRows(formation, roles) {
+    const map = {
+      '4-3-3': [1, 4, 3, 3],
+      '4-2-3-1': [1, 4, 2, 3, 1],
+      '4-4-2': [1, 4, 4, 2],
+      '4-1-4-1': [1, 4, 1, 4, 1],
+      '4-3-2-1': [1, 4, 3, 2, 1],
+      '4-2-2-2': [1, 4, 2, 2, 2],
+      '3-4-3': [1, 3, 4, 3],
+      '3-5-2': [1, 3, 5, 2],
+      '5-3-2': [1, 5, 3, 2],
+      '5-2-3': [1, 5, 2, 3],
+      '4-5-1': [1, 4, 5, 1],
+      '4-1-2-1-2': [1, 4, 1, 2, 1, 2]
+    };
+
+    if (map[formation]) return map[formation];
+
+    // Ak príde vlastná formácia, rozdelíme ju prirodzene podľa pozícií
+    const rows = [];
+    let current = [];
+    let prevTier = -1;
+
+    const tierOf = r => {
+      const p = normPos(r);
+      if (p === 'GK') return 0;
+      if (['LB','CB','RB','LWB','RWB'].includes(p)) return 1;
+      if (p === 'CDM') return 2;
+      if (['CM','LM','RM'].includes(p)) return 3;
+      if (p === 'CAM') return 4;
+      return 5;
+    };
+
+    roles.forEach(r => {
+      const t = tierOf(r);
+      if (current.length && t !== prevTier && (current.length >= 3 || t > prevTier)) {
+        rows.push(current.length);
+        current = [r];
+      } else {
+        current.push(r);
+      }
+      prevTier = t;
+    });
+    if (current.length) rows.push(current.length);
+    return rows.length ? rows : [1, 4, 3, 3];
+  }
+
   window.resetLineup = function () {
     if (typeof state === 'undefined' || !state) return;
     const squad = getClubSquad().slice();
-    const forms = (typeof FORMATIONS !== 'undefined' && FORMATIONS) || {};
-    const roles = (forms[state.formation] || forms['4-3-3'] || ['GK','LB','CB','CB','RB','CDM','CM','CM','LW','ST','RW']).slice(0, 11);
+    const roles = getFormationRoles();
     const pool = squad.slice();
     const chosen = [];
 
@@ -183,173 +218,213 @@
     if (typeof selectedSlot !== 'undefined') selectedSlot = null;
   };
 
+  // Praktickejšie striedanie: kliknutie na slot v zostave vyberie/zruší slot, kliknutie na hráča z lavičky/rezervy vymení.
+  window.swapPlayer = function (id) {
+    if (typeof state === 'undefined' || !state) return;
+    if (!Array.isArray(state.lineup)) state.lineup = [];
+
+    const msgEl = document.getElementById('swap-message');
+    const activeSlot = typeof selectedSlot !== 'undefined' ? selectedSlot : null;
+    const idStr = String(id || '');
+
+    // Ak klikol na slot v zostave
+    const lineupIdx = idStr ? state.lineup.findIndex(x => String(x) === idStr) : -1;
+
+    if (activeSlot === null) {
+      if (lineupIdx >= 0) {
+        if (typeof selectedSlot !== 'undefined') selectedSlot = lineupIdx;
+        const p = state.players.find(x => String(x.id) === idStr);
+        if (msgEl) {
+          msgEl.textContent = 'Vybraný ' + (p ? p.name : 'hráč') + ' — teraz klikni na hráča z lavičky alebo rezervy (alebo znova sem pre zrušenie).';
+        }
+        window.renderTeam();
+      } else if (msgEl) {
+        msgEl.textContent = 'Najskôr klikni na hráča v zostave, ktorého chceš vymeniť.';
+      }
+      return;
+    }
+
+    // Druhé kliknutie na ten istý slot zruší výber
+    if (lineupIdx === activeSlot) {
+      if (typeof selectedSlot !== 'undefined') selectedSlot = null;
+      if (msgEl) msgEl.textContent = 'Výber zrušený.';
+      window.renderTeam();
+      return;
+    }
+
+    if (!idStr) return;
+    const targetPlayer = state.players.find(x => String(x.id) === idStr);
+    if (!targetPlayer) return;
+
+    const prevInSlot = state.lineup[activeSlot];
+    if (lineupIdx >= 0) {
+      state.lineup[activeSlot] = targetPlayer.id;
+      state.lineup[lineupIdx] = prevInSlot;
+    } else {
+      state.lineup[activeSlot] = targetPlayer.id;
+    }
+
+    if (typeof selectedSlot !== 'undefined') selectedSlot = null;
+    if (msgEl) {
+      msgEl.textContent = 'Zaradený ' + targetPlayer.name + ' do zostavy.';
+    }
+    window.renderTeam();
+  };
+
   const style = document.createElement('style');
   style.textContent = `
-    .pitch {
-      position: relative;
-      background:
-        radial-gradient(circle at 50% 50%, rgba(255,255,255,0.08) 0, rgba(255,255,255,0.08) 42px, transparent 43px),
-        linear-gradient(180deg, #135436 0%, #196b45 50%, #135436 100%) !important;
-      border: 2px solid rgba(167, 243, 208, 0.45) !important;
-      border-radius: 16px !important;
-      padding: 12px 6px !important;
-      box-shadow: inset 0 0 28px rgba(0, 0, 0, 0.35);
-      overflow: hidden;
+    #tab-team .pitch {
+      background: linear-gradient(180deg, #124d32 0%, #17613f 55%, #124d32 100%) !important;
+      border: 2px solid #59ad82 !important;
+      border-radius: 14px !important;
+      padding: 10px 6px !important;
     }
-    .pitch::before {
-      content: "";
-      position: absolute;
-      left: 10px;
-      right: 10px;
-      top: 50%;
-      height: 1px;
-      background: rgba(255, 255, 255, 0.16);
-      pointer-events: none;
+    #tab-team .pitch-row {
+      display: flex !important;
+      flex-direction: row !important;
+      justify-content: center !important;
+      align-items: center !important;
+      gap: 6px !important;
+      margin: 10px 0 !important;
     }
-    .pitch-row {
-      position: relative;
-      z-index: 1;
-      display: flex;
-      justify-content: center;
-      align-items: stretch;
-      gap: 6px;
-      margin: 7px 0 !important;
+    #tab-team .slot,
+    #tab-team .fm-tile {
+      flex: 0 0 74px !important;
+      width: 74px !important;
+      height: 74px !important;
+      min-width: 74px !important;
+      max-width: 74px !important;
+      min-height: 74px !important;
+      max-height: 74px !important;
+      box-sizing: border-box !important;
+      display: flex !important;
+      flex-direction: column !important;
+      justify-content: space-between !important;
+      align-items: center !important;
+      background: #10261d !important;
+      border: 1px solid #58a67e !important;
+      border-radius: 9px !important;
+      padding: 5px 4px !important;
+      margin: 0 !important;
+      font-size: 10px !important;
+      text-align: center !important;
+      cursor: pointer !important;
+      overflow: hidden !important;
     }
-    .fm-card {
-      flex: 0 1 23%;
-      max-width: 96px;
-      min-width: 68px;
-      background: linear-gradient(160deg, rgba(16, 26, 38, 0.94), rgba(11, 19, 29, 0.96));
-      border: 1px solid rgba(124, 217, 170, 0.42);
-      border-radius: 11px;
-      padding: 6px 5px;
-      text-align: center;
-      cursor: pointer;
-      user-select: none;
-      transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
-      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.28);
+    #tab-team .fm-tile.selected {
+      border: 2px solid #ffd166 !important;
+      background: #23331c !important;
     }
-    .fm-card:active {
-      transform: scale(0.96);
+    #tab-team .fm-tile.warn {
+      border-color: #f0ad4e !important;
     }
-    .fm-card.selected {
-      border-color: #ffd166;
-      box-shadow: 0 0 0 2px rgba(255, 209, 102, 0.75), 0 6px 14px rgba(0, 0, 0, 0.4);
-      background: linear-gradient(160deg, #273422, #172219);
-    }
-    .fm-card.warn {
-      border-color: rgba(255, 190, 92, 0.65);
-    }
-    .fm-card-top {
+    #tab-team .fm-tile-top {
+      width: 100%;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 3px;
-      margin-bottom: 3px;
-    }
-    .fm-role {
       font-size: 9px;
       font-weight: 800;
-      letter-spacing: 0.3px;
-      padding: 1px 5px;
-      border-radius: 5px;
-      background: rgba(64, 217, 138, 0.18);
-      color: #8ef2be;
+      line-height: 1;
     }
-    .fm-ovr {
-      font-size: 12px;
-      font-weight: 800;
+    #tab-team .fm-tile-pos {
+      color: #9be7be;
+    }
+    #tab-team .fm-tile-ovr {
       color: #40d98a;
+      font-size: 11px;
     }
-    .fm-ovr.out {
-      color: #ffbe5c;
+    #tab-team .fm-tile-ovr.warn-txt {
+      color: #ffd166;
     }
-    .fm-name {
-      font-size: 10.5px;
-      font-weight: 700;
-      color: #f4f7fb;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      line-height: 1.25;
-    }
-    .fm-meta {
-      font-size: 9px;
-      color: #9fb0c7;
-      margin-top: 2px;
-      line-height: 1.1;
-    }
-    .fm-meta .warn-tag {
-      color: #ffbe5c;
-      font-weight: 700;
-    }
-    .fm-bench-item {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      background: rgba(27, 36, 53, 0.92);
-      border: 1px solid rgba(53, 67, 90, 0.95);
-      border-radius: 10px;
-      padding: 7px 10px;
-      margin: 5px 0;
-    }
-    .fm-bench-left {
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      min-width: 0;
-      flex: 1;
-    }
-    .fm-bench-ovr {
-      min-width: 28px;
-      text-align: center;
-      font-size: 12px;
-      font-weight: 800;
-      padding: 3px 5px;
-      border-radius: 6px;
-      background: rgba(64, 217, 138, 0.15);
-      color: #40d98a;
-    }
-    .fm-bench-pos {
-      font-size: 10px;
-      font-weight: 700;
-      padding: 2px 6px;
-      border-radius: 6px;
-      background: #111a29;
-      color: #c7d4e6;
-    }
-    .fm-bench-name {
-      font-size: 13px;
+    #tab-team .fm-tile-name {
+      width: 100%;
+      font-size: 9.5px;
       font-weight: 700;
       color: #f4f6fb;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      line-height: 1.15;
     }
-    .fm-bench-age {
+    #tab-team .fm-tile-bot {
+      width: 100%;
+      font-size: 8.5px;
+      color: #b7c9c0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      line-height: 1;
+    }
+    #tab-team .fm-tile-bot.warn-txt {
+      color: #ffd166;
+      font-weight: 700;
+    }
+    #tab-team .fm-bench-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      background: var(--panel2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 8px;
+      margin: 5px 0;
+    }
+    #tab-team .fm-bench-main {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex: 1;
+    }
+    #tab-team .fm-bench-ovr {
       font-size: 11px;
-      color: #8fa0b8;
+      font-weight: 800;
+      color: var(--green);
+      min-width: 22px;
+    }
+    #tab-team .fm-bench-pos {
+      font-size: 9px;
+      font-weight: 700;
+      background: #111a29;
+      padding: 2px 5px;
+      border-radius: 5px;
+      color: #d6e0f0;
+    }
+    #tab-team .fm-bench-name {
+      font-size: 12px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #tab-team .fm-bench-age {
+      font-size: 10px;
+      color: var(--muted);
       white-space: nowrap;
     }
-    .fm-swap-btn {
+    #tab-team .fm-bench-btn {
       width: auto !important;
       margin: 0 !important;
-      padding: 6px 10px !important;
+      padding: 5px 9px !important;
       font-size: 11px !important;
-      border-radius: 8px !important;
-      background: #23334c !important;
-      color: #e6eefb !important;
-      border: 1px solid #3c5173 !important;
+      border-radius: 7px !important;
+      background: #2b3c57 !important;
+      color: #fff !important;
+      border: 1px solid #455c82 !important;
       white-space: nowrap;
     }
-    @media (max-width: 400px) {
-      .fm-card {
-        min-width: 62px;
-        padding: 5px 4px;
-      }
-      .fm-name {
-        font-size: 9.5px;
+    @media (max-width: 390px) {
+      #tab-team .slot,
+      #tab-team .fm-tile {
+        flex: 0 0 66px !important;
+        width: 66px !important;
+        height: 68px !important;
+        min-width: 66px !important;
+        max-width: 66px !important;
+        min-height: 68px !important;
+        max-height: 68px !important;
       }
     }
   `;
@@ -359,14 +434,14 @@
     const idStr = String(p.id).replace(/'/g, '&#39;');
     const ageStr = p.age ? esc(p.age) + ' r.' : '';
     return (
-      '<div class="fm-bench-item">' +
-        '<div class="fm-bench-left">' +
+      '<div class="fm-bench-row">' +
+        '<div class="fm-bench-main">' +
           '<span class="fm-bench-ovr">' + esc(p.ovr) + '</span>' +
           '<span class="fm-bench-pos">' + esc(p.pos) + '</span>' +
           '<span class="fm-bench-name">' + esc(p.name) + '</span>' +
           (ageStr ? '<span class="fm-bench-age">' + ageStr + '</span>' : '') +
         '</div>' +
-        '<button class="fm-swap-btn" onclick="swapPlayer(\'' + idStr + '\')">Vymeniť</button>' +
+        '<button type="button" class="fm-bench-btn" onclick="swapPlayer(\'' + idStr + '\')">Vymeniť</button>' +
       '</div>'
     );
   };
@@ -378,16 +453,15 @@
     const resEl = document.getElementById('reserves');
     if (!pitch || !benchEl || !resEl) return;
 
-    const forms = (typeof FORMATIONS !== 'undefined' && FORMATIONS) || {};
-    const roles = (forms[state.formation] || forms['4-3-3'] || ['GK','LB','CB','CB','RB','CDM','CM','CM','LW','ST','RW']).slice(0, 11);
+    const roles = getFormationRoles();
     const lineup = Array.isArray(state.lineup) ? state.lineup : [];
-    const sizes = rowMap[state.formation] || [1, 4, 3, 3];
+    const rows = getLineRows(state.formation, roles);
     const activeSlot = typeof selectedSlot !== 'undefined' ? selectedSlot : null;
 
     let html = '';
     let idx = 0;
 
-    sizes.forEach(count => {
+    rows.forEach(count => {
       html += '<div class="pitch-row">';
       for (let i = 0; i < count && idx < 11; i++) {
         const slot = idx++;
@@ -397,22 +471,26 @@
         const fit = fitRating(p, role);
         const idStr = p ? String(p.id).replace(/'/g, '&#39;') : '';
         const isSel = activeSlot === slot;
-        const classes = 'fm-card' + (isSel ? ' selected' : '') + (fit.warn ? ' warn' : '');
 
-        const subLine = isSel
-          ? '<span class="warn-tag">Vybraný</span>'
+        const cls =
+          'fm-tile' +
+          (isSel ? ' selected' : '') +
+          (fit.warn ? ' warn' : '');
+
+        const botText = isSel
+          ? 'VYBRANÝ'
           : (fit.warn
-              ? '<span class="warn-tag">⚠️ ' + esc(p.pos) + '</span>'
+              ? '! ' + esc(p.pos)
               : (p && p.age ? esc(p.age) + ' r.' : '—'));
 
         html +=
-          '<div class="' + classes + '" onclick="swapPlayer(\'' + idStr + '\')">' +
-            '<div class="fm-card-top">' +
-              '<span class="fm-role">' + esc(role) + '</span>' +
-              '<span class="fm-ovr' + (fit.warn ? ' out' : '') + '">' + (p ? esc(fit.val) : '-') + '</span>' +
+          '<div class="' + cls + '" onclick="swapPlayer(\'' + idStr + '\')">' +
+            '<div class="fm-tile-top">' +
+              '<span class="fm-tile-pos">' + esc(role) + '</span>' +
+              '<span class="fm-tile-ovr' + (fit.warn ? ' warn-txt' : '') + '">' + (p ? esc(fit.val) : '-') + '</span>' +
             '</div>' +
-            '<div class="fm-name">' + (p ? esc(shortName(p.name)) : 'Voľné') + '</div>' +
-            '<div class="fm-meta">' + subLine + '</div>' +
+            '<div class="fm-tile-name">' + (p ? esc(lastOrShortName(p.name)) : 'Voľné') + '</div>' +
+            '<div class="fm-tile-bot' + (isSel || fit.warn ? ' warn-txt' : '') + '">' + botText + '</div>' +
           '</div>';
       }
       html += '</div>';
