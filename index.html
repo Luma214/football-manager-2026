@@ -5,557 +5,463 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Football Manager 2026/27</title>
+<script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
 <style>
-:root {
-  --bg:#101522; --panel:#1b2435; --panel2:#222e42;
-  --text:#f4f6fb; --muted:#a5b1c5; --green:#40d98a;
-  --blue:#55b8ff; --border:#35435a; --red:#ff6677;
-}
+:root{--bg:#101522;--panel:#1b2435;--panel2:#26344a;--text:#f4f6fb;--muted:#a5b1c5;--green:#40d98a;--blue:#55b8ff;--border:#35435a}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font-family:Arial,sans-serif}
-.app{max-width:1050px;margin:auto;padding:14px}
+.app{max-width:1050px;margin:auto;padding:12px}
 h1,h2,h3{margin-top:0}
 small,.muted{color:var(--muted)}
-.card{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:15px;margin-bottom:13px}
-input,select,button{font:inherit;border-radius:9px;padding:11px;border:1px solid var(--border);background:#111a29;color:white;width:100%;margin:5px 0}
-button{background:var(--green);color:#082516;font-weight:bold;border:0;cursor:pointer}
-button.secondary{background:var(--blue);color:#09263c}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:14px;margin-bottom:12px}
+input,select,button{width:100%;font:inherit;border-radius:9px;padding:11px;border:1px solid var(--border);background:#111a29;color:white;margin:5px 0}
+button{background:var(--green);color:#082516;font-weight:bold;border:0}
 button.dark{background:var(--panel2);color:white;border:1px solid var(--border)}
-button:disabled{opacity:.4}
+button.blue{background:var(--blue);color:#09263c}
 .row{display:flex;gap:8px;flex-wrap:wrap}
 .row>*{flex:1;min-width:120px}
 .hidden{display:none!important}
 nav{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;margin-bottom:12px}
 nav button{font-size:12px;padding:12px 3px;background:var(--panel2);color:white}
 nav button.active{background:var(--green);color:#082516}
-table{width:100%;border-collapse:collapse;font-size:13px}
-th,td{text-align:left;padding:9px 5px;border-bottom:1px solid var(--border)}
-th{color:var(--muted)}
-.table-wrap{overflow-x:auto}
-.pill{display:inline-block;background:#111a29;padding:4px 7px;border-radius:7px;font-size:12px}
-.rating{font-weight:bold;color:var(--green)}
-.player-card{background:var(--panel2);padding:10px;border-radius:9px;margin:5px 0}
-.player-card button{margin-top:5px}
-.pitch{background:linear-gradient(90deg,#17613f,#1c7549);border:3px solid #65b88b;border-radius:12px;padding:14px;margin:10px 0}
-.pitch-row{display:flex;justify-content:space-around;gap:5px;margin:12px 0}
-.slot{background:#102d22;border:1px solid #72c99b;border-radius:8px;padding:7px 4px;flex:1;text-align:center;font-size:11px;min-width:0}
-.slot.selected{outline:3px solid #ffe27a}
-.slot button{font-size:11px;padding:6px 2px;background:#d8f6e5;color:#103b26}
-.notice{padding:10px;border-radius:8px;background:#263a51;margin:8px 0;font-size:13px}
-.error{background:#4b222c;color:#ffdce1}
+.notice{background:#263a51;padding:10px;border-radius:8px;margin:8px 0;font-size:13px}
+.error{background:#512630;color:#ffe1e5}
 .success{background:#173e30;color:#c5ffe0}
-@media(max-width:520px){
- .app{padding:9px}.card{padding:11px}
- nav button{font-size:10px}
- table{font-size:12px}
- th,td{padding:7px 4px}
-}
+.pitch{background:linear-gradient(90deg,#17613f,#1c7549);border:3px solid #65b88b;border-radius:12px;padding:10px}
+.pitch-row{display:flex;justify-content:space-around;gap:4px;margin:12px 0}
+.slot{background:#102d22;border:1px solid #72c99b;border-radius:8px;padding:6px 3px;flex:1;text-align:center;font-size:10px;min-width:0;overflow-wrap:anywhere}
+.slot.selected{outline:3px solid #ffe27a}
+.slot button{font-size:10px;padding:6px 2px;background:#d8f6e5;color:#103b26}
+.player{background:var(--panel2);padding:10px;border-radius:9px;margin:6px 0}
+.pill{display:inline-block;background:#111a29;padding:4px 7px;border-radius:7px;font-size:11px}
+.rating{font-weight:bold;color:var(--green)}
+.table-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{text-align:left;padding:8px 5px;border-bottom:1px solid var(--border)}
+th{color:var(--muted)}
+@media(max-width:520px){.app{padding:8px}.card{padding:10px}nav button{font-size:10px}table{font-size:11px}}
 </style>
 </head>
 <body>
 <div class="app">
-  <header class="card">
-    <h1>⚽ Football Manager 2026/27</h1>
-    <div class="muted" id="status">Načítavam databázu hráčov EA FC 27...</div>
-  </header>
+<header class="card">
+<h1>⚽ Football Manager 2026/27</h1>
+<div id="status" class="muted">Pripravujem futbalový svet...</div>
+</header>
 
-  <section id="loading" class="card">
-    <h2>Pripravujem futbalový svet</h2>
-    <p class="muted">Načítavam databázu hráčov. Prvé načítanie môže chvíľu trvať.</p>
-    <div id="load-message" class="notice">Prosím, počkaj...</div>
-  </section>
+<section id="loading" class="card">
+<h2>Načítavam databázu hráčov</h2>
+<p class="muted">Prvé načítanie môže chvíľu trvať.</p>
+<div id="load-message" class="notice">Pripájam sa k databáze EA FC 27...</div>
+</section>
 
-  <section id="setup" class="card hidden">
-    <h2>Nová kariéra</h2>
-    <label>Meno trénera</label>
-    <input id="coach" placeholder="Meno">
-    <label>Priezvisko trénera</label>
-    <input id="surname" placeholder="Priezvisko">
-    <label>Vyber ligu</label>
-    <select id="league" onchange="updateClubs()"></select>
-    <label>Vyber klub</label>
-    <select id="club"></select>
-    <button onclick="startCareer()">Začať kariéru</button>
-    <div id="setup-message" class="notice"></div>
-  </section>
+<section id="setup" class="card hidden">
+<h2>Nová kariéra</h2>
+<label>Meno trénera</label>
+<input id="coach" placeholder="Meno">
+<label>Priezvisko trénera</label>
+<input id="surname" placeholder="Priezvisko">
+<label>Vyber ligu</label>
+<select id="league" onchange="updateClubs()"></select>
+<label>Vyber klub</label>
+<select id="club"></select>
+<div id="setup-info" class="notice"></div>
+<button onclick="startCareer()">Začať kariéru</button>
+</section>
 
-  <section id="game" class="hidden">
-    <div class="card">
-      <div class="row">
-        <div><small>Tréner</small><div id="hud-coach"></div></div>
-        <div><small>Klub</small><div id="hud-club"></div></div>
-        <div><small>Rozpočet</small><div id="hud-budget"></div></div>
-      </div>
-    </div>
+<section id="game" class="hidden">
+<div class="card">
+<div class="row">
+<div><small>Tréner</small><div id="hud-coach"></div></div>
+<div><small>Klub</small><div id="hud-club"></div></div>
+<div><small>Rozpočet</small><div id="hud-budget"></div></div>
+</div>
+</div>
 
-    <nav>
-      <button id="nav-calendar" onclick="showTab('calendar')">📅<br>Kalendár</button>
-      <button id="nav-team" onclick="showTab('team')">⚽<br>Tím</button>
-      <button id="nav-squad" onclick="showTab('squad')">👥<br>Súpiska</button>
-      <button id="nav-market" onclick="showTab('market')">🔄<br>Prestupy</button>
-      <button id="nav-training" onclick="showTab('training')">🏋️<br>Tréning</button>
-    </nav>
+<nav>
+<button id="nav-calendar" onclick="showTab('calendar')">📅<br>Kalendár</button>
+<button id="nav-team" onclick="showTab('team')">⚽<br>Tím</button>
+<button id="nav-squad" onclick="showTab('squad')">👥<br>Súpiska</button>
+<button id="nav-market" onclick="showTab('market')">🔄<br>Prestupy</button>
+<button id="nav-training" onclick="showTab('training')">🏋️<br>Tréning</button>
+</nav>
 
-    <section id="tab-calendar" class="card hidden">
-      <h2>Kalendár kariéry</h2>
-      <p class="muted">Prehľad najbližších udalostí tvojej sezóny.</p>
-      <div id="calendar-list"></div>
-    </section>
+<section id="tab-calendar" class="card hidden">
+<h2>Kalendár</h2>
+<div class="notice">Prehľad udalostí kariéry.</div>
+<div id="calendar-list"></div>
+</section>
 
-    <section id="tab-team" class="card hidden">
-      <h2>Moja základná zostava</h2>
-      <label>Formácia</label>
-      <select id="formation" onchange="changeFormation()"></select>
-      <div class="notice">Ťukni na hráča v základnej zostave a potom na hráča z lavičky. Hráči si vymenia miesta.</div>
-      <div class="pitch">
-        <div id="pitch-players"></div>
-      </div>
-      <h3>🪑 Lavička náhradníkov</h3>
-      <div id="bench"></div>
-      <h3>Rezervní hráči</h3>
-      <div id="reserves"></div>
-      <div id="swap-message" class="notice">Vyber hráča, ktorého chceš vymeniť.</div>
-    </section>
+<section id="tab-team" class="card hidden">
+<h2>Moja zostava</h2>
+<label>Vyber formáciu</label>
+<select id="formation" onchange="changeFormation()"></select>
+<div class="notice">Najskôr vyber hráča zo zostavy. Potom vyber hráča z lavičky alebo rezervy, s ktorým ho chceš vymeniť.</div>
+<div class="pitch"><div id="pitch-players"></div></div>
+<h3>🪑 Lavička</h3>
+<div id="bench"></div>
+<h3>Rezervní hráči</h3>
+<div id="reserves"></div>
+<div id="swap-message" class="notice">Zostava pripravená.</div>
+</section>
 
-    <section id="tab-squad" class="card hidden">
-      <h2>Kompletná súpiska</h2>
-      <label>Zoradiť hráčov</label>
-      <select id="sort-squad" onchange="renderSquad()">
-        <option value="name">Podľa mena A – Z</option>
-        <option value="rating">Podľa ratingu</option>
-        <option value="goals">Podľa gólov</option>
-        <option value="age">Podľa veku</option>
-        <option value="position">Podľa pozície</option>
-      </select>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Hráč</th><th>Pozícia</th><th>Vek</th><th>OVR</th><th>Góly</th><th>Hodnota</th></tr></thead>
-          <tbody id="squad-table"></tbody>
-        </table>
-      </div>
-    </section>
+<section id="tab-squad" class="card hidden">
+<h2>Kompletná súpiska</h2>
+<label>Zoradiť podľa</label>
+<select id="sort-squad" onchange="renderSquad()">
+<option value="name">Meno A – Z</option>
+<option value="rating">Rating</option>
+<option value="goals">Góly</option>
+<option value="age">Vek</option>
+<option value="position">Pozícia</option>
+</select>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Hráč</th><th>Pozícia</th><th>Vek</th><th>OVR</th><th>Góly</th><th>Hodnota</th></tr></thead>
+<tbody id="squad-table"></tbody>
+</table>
+</div>
+</section>
 
-    <section id="tab-market" class="card hidden">
-      <h2>Prestupový trh</h2>
-      <input id="search-player" placeholder="Hľadať hráča..." oninput="renderMarket()">
-      <div class="row">
-        <select id="filter-league" onchange="renderMarket()">
-          <option value="">Všetky ligy</option>
-        </select>
-        <select id="filter-club" onchange="renderMarket()">
-          <option value="">Všetky kluby</option>
-        </select>
-      </div>
-      <div class="notice">Hráči s vysokým ratingom môžu byť chránení svojím klubom. Hodnoty sú herné odhady.</div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Hráč</th><th>Klub</th><th>OVR</th><th>Vek</th><th>Cena</th><th>Akcia</th></tr></thead>
-          <tbody id="market-table"></tbody>
-        </table>
-      </div>
-    </section>
+<section id="tab-market" class="card hidden">
+<h2>Prestupový trh</h2>
+<input id="search-player" placeholder="Hľadať hráča..." oninput="renderMarket()">
+<div class="row">
+<select id="filter-league" onchange="renderMarket()"><option value="">Všetky ligy</option></select>
+<select id="filter-club" onchange="renderMarket()"><option value="">Všetky kluby</option></select>
+</div>
+<div class="notice">Ceny sú herné odhady. Kľúčoví hráči môžu byť nedostupní na prestup.</div>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Hráč</th><th>Klub</th><th>OVR</th><th>Vek</th><th>Cena</th><th>Akcia</th></tr></thead>
+<tbody id="market-table"></tbody>
+</table>
+</div>
+</section>
 
-    <section id="tab-training" class="card hidden">
-      <h2>Tréning mužstva</h2>
-      <p class="muted">Vyber druh tréningu. Tréning ovplyvní formu hráčov.</p>
-      <select id="training-type">
-        <option value="attack">Útočný tréning</option>
-        <option value="defence">Defenzívny tréning</option>
-        <option value="fitness">Kondičný tréning</option>
-        <option value="tactics">Taktický tréning</option>
-        <option value="recovery">Regenerácia</option>
-      </select>
-      <button onclick="doTraining()">Spustiť tréning</button>
-      <div id="training-result" class="notice">Zatiaľ neprebehol žiadny tréning.</div>
-    </section>
-  </section>
+<section id="tab-training" class="card hidden">
+<h2>Tréning mužstva</h2>
+<select id="training-type">
+<option value="attack">Útočný tréning</option>
+<option value="defence">Defenzívny tréning</option>
+<option value="fitness">Kondičný tréning</option>
+<option value="tactics">Taktický tréning</option>
+<option value="recovery">Regenerácia</option>
+</select>
+<button onclick="doTraining()">Spustiť tréning</button>
+<div id="training-result" class="notice">Zatiaľ neprebehol žiadny tréning.</div>
+</section>
+</section>
 </div>
 
 <script>
-const CSV_URL =
-"https://raw.githubusercontent.com/LakshmiKanth11/EA_FC_ANALYSIS/main/EA_FC_PLAYERS_DATASET_AND_%20DASHBOARD/data/players.csv";
+const CSV_URL="https://raw.githubusercontent.com/LakshmiKanth11/EA_FC_ANALYSIS/main/EA_FC_PLAYERS_DATASET_AND_%20DASHBOARD/data/players.csv";
 
-const LEAGUES = [
-  "Premier League",
-  "La Liga",
-  "Serie A",
-  "Bundesliga",
-  "Ligue 1"
-];
+const LEAGUES=["Premier League","La Liga","Serie A","Bundesliga","Ligue 1"];
 
-const FORMATIONS = {
- "4-3-3":["GK","LB","CB","CB","RB","CDM","CM","CM","LW","ST","RW"],
- "4-2-3-1":["GK","LB","CB","CB","RB","CDM","CDM","CAM","LW","RW","ST"],
- "4-4-2":["GK","LB","CB","CB","RB","LM","CM","CM","RM","ST","ST"],
- "4-1-4-1":["GK","LB","CB","CB","RB","CDM","LM","CM","CM","RM","ST"],
- "4-3-2-1":["GK","LB","CB","CB","RB","CM","CDM","CM","CAM","CAM","ST"],
- "4-2-2-2":["GK","LB","CB","CB","RB","CDM","CDM","CAM","CAM","ST","ST"],
- "3-4-3":["GK","CB","CB","CB","LM","CM","CM","RM","LW","ST","RW"],
- "3-5-2":["GK","CB","CB","CB","LWB","CM","CDM","CM","RWB","ST","ST"],
- "5-3-2":["GK","LB","CB","CB","CB","RB","CM","CM","CM","ST","ST"],
- "5-2-3":["GK","LB","CB","CB","CB","RB","CM","CM","LW","ST","RW"],
- "4-5-1":["GK","LB","CB","CB","RB","LM","CM","CDM","CM","RM","ST"],
- "4-1-2-1-2":["GK","LB","CB","CB","RB","CDM","CM","CM","CAM","ST","ST"]
+const FORMATIONS={
+"4-3-3":["GK","LB","CB","CB","RB","CDM","CM","CM","LW","ST","RW"],
+"4-2-3-1":["GK","LB","CB","CB","RB","CDM","CDM","CAM","LW","RW","ST"],
+"4-4-2":["GK","LB","CB","CB","RB","LM","CM","CM","RM","ST","ST"],
+"4-1-4-1":["GK","LB","CB","CB","RB","CDM","LM","CM","CM","RM","ST"],
+"4-3-2-1":["GK","LB","CB","CB","RB","CM","CDM","CM","CAM","CAM","ST"],
+"4-2-2-2":["GK","LB","CB","CB","RB","CDM","CDM","CAM","CAM","ST","ST"],
+"3-4-3":["GK","CB","CB","CB","LM","CM","CM","RM","LW","ST","RW"],
+"3-5-2":["GK","CB","CB","CB","LWB","CM","CDM","CM","RWB","ST","ST"],
+"5-3-2":["GK","LB","CB","CB","CB","RB","CM","CM","CM","ST","ST"],
+"5-2-3":["GK","LB","CB","CB","CB","RB","CM","CM","LW","ST","RW"],
+"4-5-1":["GK","LB","CB","CB","RB","LM","CM","CDM","CM","RM","ST"],
+"4-1-2-1-2":["GK","LB","CB","CB","RB","CDM","CM","CM","CAM","ST","ST"]
 };
 
-let database = [];
-let state = null;
-let selectedSlot = null;
+let database=[];
+let state=null;
+let selectedSlot=null;
 
-const $ = id => document.getElementById(id);
-const money = n => n >= 1000000
-  ? (n/1000000).toFixed(1)+" mil. €"
-  : Math.round(n/1000)+" tis. €";
+const $=id=>document.getElementById(id);
+const money=n=>n>=1000000?(n/1000000).toFixed(1)+" mil. €":Math.round(n/1000)+" tis. €";
 
-function parseCSV(text){
-  const rows=[];
-  let row=[], cell="", quoted=false;
-  for(let i=0;i<text.length;i++){
-    const c=text[i], next=text[i+1];
-    if(c === '"' && quoted && next === '"'){cell+='"';i++;}
-    else if(c === '"'){quoted=!quoted;}
-    else if(c === ',' && !quoted){row.push(cell);cell="";}
-    else if((c === '\n' || c === '\r') && !quoted){
-      if(c === '\r' && next === '\n') i++;
-      row.push(cell);cell="";
-      if(row.length>1) rows.push(row);
-      row=[];
-    } else cell+=c;
-  }
-  if(cell.length || row.length){row.push(cell);rows.push(row);}
-  const headers=rows.shift().map(x=>x.trim());
-  return rows.map(r=>{
-    const obj={};
-    headers.forEach((h,i)=>obj[h]=(r[i]||"").trim());
-    return obj;
-  });
+function clean(value){
+ return String(value??"").replace(/^\uFEFF/,"").trim();
 }
 
 function leagueName(raw){
-  const x=(raw||"").toLowerCase();
-  if(x.includes("premier league")) return "Premier League";
-  if(x.includes("laliga") || x.includes("la liga")) return "La Liga";
-  if(x.includes("serie a")) return "Serie A";
-  if(x.includes("bundesliga")) return "Bundesliga";
-  if(x.includes("ligue 1")) return "Ligue 1";
-  return null;
+ const x=clean(raw).toLowerCase();
+ if(x==="premier league"||x.includes("premier league"))return "Premier League";
+ if(x.includes("laliga"))return "La Liga";
+ if(x.includes("serie a"))return "Serie A";
+ if(x.includes("bundesliga")&&!x.includes("2"))return "Bundesliga";
+ if(x.includes("ligue 1"))return "Ligue 1";
+ return null;
 }
 
 function ageFromDate(date){
-  if(!date) return 0;
-  const d=new Date(date);
-  if(isNaN(d)) return 0;
-  const now=new Date("2026-09-12");
-  let age=now.getFullYear()-d.getFullYear();
-  if(now.getMonth()<d.getMonth() ||
-    (now.getMonth()===d.getMonth() && now.getDate()<d.getDate())) age--;
-  return age;
+ if(!date)return 0;
+ const d=new Date(date);
+ if(isNaN(d.getTime()))return 0;
+ const now=new Date("2026-09-12");
+ let age=now.getFullYear()-d.getFullYear();
+ if(now.getMonth()<d.getMonth()||(now.getMonth()===d.getMonth()&&now.getDate()<d.getDate()))age--;
+ return Math.max(0,age);
 }
 
 function estimateValue(p){
-  const r=p.ovr, a=p.age;
-  let base=Math.pow(Math.max(1,r-45),3)*1200;
-  let ageFactor=a<21?1.55:a<25?1.35:a<29?1.0:a<32?.72:.42;
-  return Math.max(100000,Math.round(base*ageFactor/100000)*100000);
+ let base=Math.pow(Math.max(1,p.ovr-45),3)*1200;
+ let factor=p.age<21?1.55:p.age<25?1.35:p.age<29?1:p.age<32?.72:.42;
+ return Math.max(100000,Math.round(base*factor/100000)*100000);
 }
 
 function convertPlayers(rows){
-  return rows.filter(r=>
-    (r.gender||"").toLowerCase().includes("men") &&
-    leagueName(r.league)
-  ).map((r,i)=>{
-    const name=(r.common_name||"").trim() ||
-      [r.first_name,r.last_name].filter(Boolean).join(" ");
-    const p={
-      id:String(r.player_id||i),
-      name:name||"Neznámy hráč",
-      club:r.club,
-      league:leagueName(r.league),
-      pos:r.position||"CM",
-      alt:r.alternate_positions||"",
-      age:ageFromDate(r.birthdate),
-      ovr:Number(r.overall_rating)||60,
-      form:75,
-      goals:0,
-      appearances:0,
-      price:0,
-      originalClub:r.club
-    };
-    p.price=estimateValue(p);
-    return p;
-  }).filter(p=>p.club && p.age>0);
+ const result=[];
+ for(const r of rows){
+  const league=leagueName(r.league);
+  const gender=clean(r.gender).toLowerCase();
+  const club=clean(r.club);
+  if(!league||!club||!gender.startsWith("men"))continue;
+  const name=clean(r.common_name)||[clean(r.first_name),clean(r.last_name)].filter(Boolean).join(" ");
+  const ovr=Number(r.overall_rating);
+  if(!name||!Number.isFinite(ovr)||ovr<1||ovr>99)continue;
+  const p={
+   id:clean(r.player_id)||String(result.length+1),
+   name,club,league,
+   pos:clean(r.position)||"CM",
+   alt:clean(r.alternate_positions),
+   age:ageFromDate(r.birthdate),
+   ovr,form:75,goals:0,appearances:0
+  };
+  p.price=estimateValue(p);
+  result.push(p);
+ }
+ return result;
 }
 
 async function loadDatabase(){
-  try{
-    $("load-message").textContent="Sťahujem verejnú databázu EA FC 27...";
-    const response=await fetch(CSV_URL);
-    if(!response.ok) throw new Error("Databáza sa nepodarila stiahnuť.");
-    const csv=await response.text();
-    const rows=parseCSV(csv);
-    database=convertPlayers(rows);
-    if(database.length<100) throw new Error("Načítalo sa príliš málo hráčov.");
-    $("status").textContent=`Databáza pripravená: ${database.length} hráčov`;
-    $("loading").classList.add("hidden");
-    $("setup").classList.remove("hidden");
-    $("league").innerHTML=LEAGUES.map(l=>`<option>${l}</option>`).join("");
-    updateClubs();
-  }catch(err){
-    $("load-message").innerHTML=
-      "Databázu sa nepodarilo načítať. Skontroluj internetové pripojenie a obnov stránku.<br><br>"+err.message;
-    $("load-message").classList.add("error");
-    $("status").textContent="Chyba pri načítaní databázy";
+ try{
+  $("load-message").textContent="Sťahujem súbor s hráčmi...";
+  if(typeof Papa==="undefined")throw new Error("Nepodarilo sa načítať nástroj na spracovanie CSV.");
+  const response=await fetch(CSV_URL,{cache:"no-store"});
+  if(!response.ok)throw new Error("Server databázy odpovedal: "+response.status);
+  const csv=await response.text();
+  if(!csv||csv.length<1000)throw new Error("Stiahnutý súbor je prázdny alebo neúplný.");
+  $("load-message").textContent="Spracúvam hráčov a ich kluby...";
+  const parsed=Papa.parse(csv,{
+   header:true,
+   skipEmptyLines:true,
+   transformHeader:h=>clean(h),
+   transform:v=>clean(v)
+  });
+  if(!parsed.data.length)throw new Error("CSV súbor neobsahuje žiadne hráčske záznamy.");
+  const headers=Object.keys(parsed.data[0]||{});
+  const required=["player_id","common_name","first_name","last_name","overall_rating","position","club","league","gender","birthdate"];
+  const missing=required.filter(x=>!headers.includes(x));
+  if(missing.length)throw new Error("V databáze chýbajú stĺpce: "+missing.join(", "));
+  database=convertPlayers(parsed.data);
+  if(database.length<100){
+   const leagueExamples=[...new Set(parsed.data.map(p=>clean(p.league)).filter(Boolean))].slice(0,20);
+   throw new Error("Načítaných hráčov: "+database.length+". Riadkov CSV: "+parsed.data.length+". Príklady líg: "+leagueExamples.join(", "));
   }
+  const clubs=[...new Set(database.map(p=>p.club))];
+  $("status").textContent=database.length+" hráčov • "+clubs.length+" klubov v databáze";
+  $("load-message").textContent="Databáza úspešne načítaná.";
+  $("loading").classList.add("hidden");
+  $("setup").classList.remove("hidden");
+  $("league").innerHTML=LEAGUES.map(l=>`<option value="${l}">${l}</option>`).join("");
+  updateClubs();
+ }catch(err){
+  $("status").textContent="Chyba načítania databázy";
+  $("load-message").textContent="Databázu sa nepodarilo načítať: "+err.message;
+  $("load-message").classList.add("error");
+ }
 }
 
 function clubsForLeague(league){
-  return [...new Set(database.filter(p=>p.league===league).map(p=>p.club))]
-    .sort((a,b)=>a.localeCompare(b));
+ return [...new Set(database.filter(p=>p.league===league).map(p=>p.club))].sort((a,b)=>a.localeCompare(b));
 }
 
 function updateClubs(){
-  const clubs=clubsForLeague($("league").value);
-  $("club").innerHTML=clubs.map(c=>`<option>${c}</option>`).join("");
-  $("setup-message").textContent=`V tejto lige sa našlo ${clubs.length} klubov.`;
+ const league=$("league").value;
+ const clubs=clubsForLeague(league);
+ $("club").innerHTML=clubs.map(c=>`<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+ $("setup-info").textContent="Našlo sa "+clubs.length+" klubov a "+database.filter(p=>p.league===league).length+" hráčov v tejto lige.";
 }
 
 function startCareer(){
-  const name=$("coach").value.trim();
-  const surname=$("surname").value.trim();
-  const league=$("league").value;
-  const club=$("club").value;
-  if(!name||!surname||!club){
-    $("setup-message").textContent="Vyplň meno, priezvisko a vyber klub.";
-    return;
-  }
-  const players=database.filter(p=>LEAGUES.includes(p.league))
-    .map(p=>({...p}));
-  const myPlayers=players.filter(p=>p.club===club);
-  if(myPlayers.length<11){
-    $("setup-message").textContent="Tento klub nemá v načítanej databáze kompletnú súpisku.";
-    return;
-  }
-  const average=myPlayers.reduce((s,p)=>s+p.ovr,0)/myPlayers.length;
-  state={
-    coach:name+" "+surname,
-    league,club,
-    budget:Math.round(average*average*25000),
-    players,
-    formation:"4-3-3",
-    lineup:[],
-    round:0,
-    trainingCount:0,
-    selectedLeague:league
-  };
-  $("setup").classList.add("hidden");
-  $("game").classList.remove("hidden");
-  $("formation").innerHTML=Object.keys(FORMATIONS)
-    .map(f=>`<option>${f}</option>`).join("");
-  $("filter-league").innerHTML='<option value="">Všetky ligy</option>'+
-    LEAGUES.map(l=>`<option>${l}</option>`).join("");
-  $("filter-club").innerHTML='<option value="">Všetky kluby</option>'+
-    [...new Set(players.map(p=>p.club))].sort().map(c=>`<option>${c}</option>`).join("");
-  resetLineup();
-  renderAll();
-  showTab("calendar");
+ const coach=($("coach").value+" "+$("surname").value).trim();
+ const league=$("league").value;
+ const club=$("club").value;
+ if(!coach||!club){$("setup-info").textContent="Vyplň meno trénera a vyber klub.";return;}
+ const squad=database.filter(p=>p.club===club);
+ if(squad.length<11){$("setup-info").textContent="Klub má v databáze iba "+squad.length+" hráčov. Vyber iný klub.";return;}
+ state={
+  coach,league,club,
+  budget:Math.round(squad.reduce((s,p)=>s+p.ovr,0)/squad.length*650000),
+  players:database.map(p=>({...p})),
+  formation:"4-3-3",
+  lineup:[],
+  trainingCount:0
+ };
+ $("setup").classList.add("hidden");
+ $("game").classList.remove("hidden");
+ $("formation").innerHTML=Object.keys(FORMATIONS).map(f=>`<option value="${f}">${f}</option>`).join("");
+ $("filter-league").innerHTML='<option value="">Všetky ligy</option>'+LEAGUES.map(l=>`<option>${l}</option>`).join("");
+ $("filter-club").innerHTML='<option value="">Všetky kluby</option>'+[...new Set(database.map(p=>p.club))].sort().map(c=>`<option>${escapeHtml(c)}</option>`).join("");
+ resetLineup();
+ renderAll();
+ showTab("team");
 }
 
-function myPlayers(){
-  return state.players.filter(p=>p.club===state.club);
-}
-
+function myPlayers(){return state.players.filter(p=>p.club===state.club);}
 function resetLineup(){
-  const squad=myPlayers().slice().sort((a,b)=>b.ovr-a.ovr);
-  state.lineup=squad.slice(0,11).map(p=>p.id);
-  selectedSlot=null;
+ const squad=myPlayers().slice().sort((a,b)=>b.ovr-a.ovr);
+ state.lineup=squad.slice(0,11).map(p=>p.id);
+ selectedSlot=null;
 }
 
 function changeFormation(){
-  state.formation=$("formation").value;
-  resetLineup();
-  renderTeam();
+ state.formation=$("formation").value;
+ renderTeam();
 }
 
 function showTab(tab){
-  ["calendar","team","squad","market","training"].forEach(t=>{
-    $("tab-"+t).classList.toggle("hidden",t!==tab);
-    $("nav-"+t).classList.toggle("active",t===tab);
-  });
-  if(tab==="team") renderTeam();
-  if(tab==="squad") renderSquad();
-  if(tab==="market") renderMarket();
-  if(tab==="calendar") renderCalendar();
+ ["calendar","team","squad","market","training"].forEach(t=>{
+  $("tab-"+t).classList.toggle("hidden",t!==tab);
+  $("nav-"+t).classList.toggle("active",t===tab);
+ });
+ if(tab==="team")renderTeam();
+ if(tab==="squad")renderSquad();
+ if(tab==="market")renderMarket();
+ if(tab==="calendar")renderCalendar();
 }
 
 function swapPlayer(id){
-  const p=state.players.find(x=>x.id===id);
-  if(!p) return;
-  const inLineup=state.lineup.indexOf(id);
-  if(selectedSlot===null){
-    if(inLineup>=0){
-      selectedSlot=inLineup;
-      $("swap-message").textContent="Teraz vyber hráča z lavičky alebo rezervy.";
-    }else{
-      $("swap-message").textContent="Najskôr vyber hráča zo základnej zostavy.";
-    }
+ if(!id)return;
+ const player=state.players.find(p=>p.id===id);
+ if(!player)return;
+ const lineupIndex=state.lineup.indexOf(id);
+ if(selectedSlot===null){
+  if(lineupIndex<0){$("swap-message").textContent="Najskôr vyber hráča zo základnej zostavy.";return;}
+  selectedSlot=lineupIndex;
+  $("swap-message").textContent="Teraz vyber hráča z lavičky alebo iného miesta v zostave.";
+ }else{
+  const old=state.lineup[selectedSlot];
+  if(lineupIndex>=0){
+   state.lineup[selectedSlot]=id;
+   state.lineup[lineupIndex]=old;
   }else{
-    const oldId=state.lineup[selectedSlot];
-    if(inLineup>=0){
-      state.lineup[selectedSlot]=id;
-      state.lineup[inLineup]=oldId;
-    }else{
-      state.lineup[selectedSlot]=id;
-    }
-    selectedSlot=null;
-    $("swap-message").textContent="Zostava bola upravená.";
+   state.lineup[selectedSlot]=id;
   }
-  renderTeam();
+  selectedSlot=null;
+  $("swap-message").textContent="Výmena hráčov dokončená.";
+ }
+ renderTeam();
 }
 
 function renderTeam(){
-  const roles=FORMATIONS[state.formation];
-  const players=state.lineup.map(id=>state.players.find(p=>p.id===id));
-  const rows=[];
-  for(let i=0;i<roles.length;i+=4) rows.push(roles.slice(i,i+4));
-  let index=0;
-  $("pitch-players").innerHTML=rows.map(row=>
-    `<div class="pitch-row">${row.map(role=>{
-      const slot=index++;
-      const p=players[slot];
-      return `<div class="slot ${selectedSlot===slot?"selected":""}">
-        <b>${role}</b><br>${p?escapeHtml(p.name):"Voľné"}<br>
-        <span>${p?p.ovr:"-"}</span><br>
-        <button onclick="swapPlayer('${p?p.id:""}')">Vybrať</button>
-      </div>`;
-    }).join("")}</div>`
-  ).join("");
-  const bench=myPlayers().filter(p=>!state.lineup.includes(p.id))
-    .sort((a,b)=>b.ovr-a.ovr);
-  $("bench").innerHTML=bench.slice(0,7).map(p=>playerButton(p)).join("") ||
-    "<p class='muted'>Lavička je prázdna.</p>";
-  $("reserves").innerHTML=bench.slice(7).map(p=>playerButton(p)).join("") ||
-    "<p class='muted'>Žiadni ďalší hráči.</p>";
+ const roles=FORMATIONS[state.formation];
+ const players=state.lineup.map(id=>state.players.find(p=>p.id===id));
+ let html="";
+ let index=0;
+ const rowSizes=roles.length===11?[1,4,3,3]:[1,4,3,3];
+ for(const count of rowSizes){
+  html+='<div class="pitch-row">';
+  for(let n=0;n<count&&index<11;n++){
+   const slot=index++;
+   const p=players[slot];
+   html+=`<div class="slot ${selectedSlot===slot?"selected":""}">
+    <b>${roles[slot]}</b><br>
+    ${p?escapeHtml(p.name):"Voľné"}<br>
+    <span class="rating">${p?p.ovr:"-"}</span><br>
+    <button onclick="swapPlayer('${p?p.id:""}')">Vybrať</button>
+   </div>`;
+  }
+  html+="</div>";
+ }
+ $("pitch-players").innerHTML=html;
+ const bench=myPlayers().filter(p=>!state.lineup.includes(p.id)).sort((a,b)=>b.ovr-a.ovr);
+ $("bench").innerHTML=bench.slice(0,7).map(p=>playerButton(p)).join("")||"<p class='muted'>Lavička je prázdna.</p>";
+ $("reserves").innerHTML=bench.slice(7).map(p=>playerButton(p)).join("")||"<p class='muted'>Žiadni ďalší hráči.</p>";
 }
 
 function playerButton(p){
-  return `<div class="player-card">
-    <b>${escapeHtml(p.name)}</b> <span class="pill">${p.pos}</span>
-    <span class="rating">${p.ovr}</span>
-    <button class="dark" onclick="swapPlayer('${p.id}')">Vybrať / vymeniť</button>
-  </div>`;
+ return `<div class="player">
+ <b>${escapeHtml(p.name)}</b> <span class="pill">${escapeHtml(p.pos)}</span>
+ <span class="rating">${p.ovr}</span>
+ <button class="dark" onclick="swapPlayer('${p.id}')">Vybrať / vymeniť</button>
+ </div>`;
 }
 
 function renderSquad(){
-  if(!state)return;
-  let squad=myPlayers().slice();
-  const sort=$("sort-squad").value;
-  if(sort==="name") squad.sort((a,b)=>a.name.localeCompare(b.name));
-  if(sort==="rating") squad.sort((a,b)=>b.ovr-a.ovr);
-  if(sort==="goals") squad.sort((a,b)=>b.goals-a.goals);
-  if(sort==="age") squad.sort((a,b)=>a.age-b.age);
-  if(sort==="position") squad.sort((a,b)=>a.pos.localeCompare(b.pos));
-  $("squad-table").innerHTML=squad.map(p=>`
-    <tr>
-      <td>${escapeHtml(p.name)}</td>
-      <td><span class="pill">${p.pos}</span></td>
-      <td>${p.age}</td><td class="rating">${p.ovr}</td>
-      <td>${p.goals}</td><td>${money(p.price)}</td>
-    </tr>`).join("");
+ let list=myPlayers().slice();
+ const sort=$("sort-squad").value;
+ if(sort==="name")list.sort((a,b)=>a.name.localeCompare(b.name));
+ if(sort==="rating")list.sort((a,b)=>b.ovr-a.ovr);
+ if(sort==="goals")list.sort((a,b)=>b.goals-a.goals);
+ if(sort==="age")list.sort((a,b)=>a.age-b.age);
+ if(sort==="position")list.sort((a,b)=>a.pos.localeCompare(b.pos));
+ $("squad-table").innerHTML=list.map(p=>`<tr>
+ <td>${escapeHtml(p.name)}</td><td>${escapeHtml(p.pos)}</td>
+ <td>${p.age||"—"}</td><td class="rating">${p.ovr}</td>
+ <td>${p.goals}</td><td>${money(p.price)}</td></tr>`).join("");
 }
 
 function renderMarket(){
-  if(!state)return;
-  const search=$("search-player").value.toLowerCase();
-  const league=$("filter-league").value;
-  const club=$("filter-club").value;
-  const results=state.players.filter(p=>
-    p.club!==state.club &&
-    p.name.toLowerCase().includes(search) &&
-    (!league||p.league===league) &&
-    (!club||p.club===club)
-  ).sort((a,b)=>b.ovr-a.ovr).slice(0,100);
-  $("market-table").innerHTML=results.map(p=>{
-    const protectedPlayer=p.ovr>=90;
-    return `<tr>
-      <td>${escapeHtml(p.name)}</td>
-      <td>${escapeHtml(p.club)}</td>
-      <td class="rating">${p.ovr}</td>
-      <td>${p.age}</td><td>${money(p.price)}</td>
-      <td>${protectedPlayer
-        ? "<span class='muted'>Nechránený? Nie</span>"
-        : `<button onclick="buyPlayer('${p.id}')">Kúpiť</button>`}</td>
-    </tr>`;
-  }).join("") || "<tr><td colspan='6'>Nenašli sa žiadni hráči.</td></tr>";
+ if(!state)return;
+ const q=$("search-player").value.toLowerCase();
+ const league=$("filter-league").value;
+ const club=$("filter-club").value;
+ const list=state.players.filter(p=>
+  p.club!==state.club&&p.name.toLowerCase().includes(q)&&
+  (!league||p.league===league)&&(!club||p.club===club)
+ ).sort((a,b)=>b.ovr-a.ovr).slice(0,100);
+ $("market-table").innerHTML=list.map(p=>{
+  const protectedPlayer=p.ovr>=90;
+  return `<tr><td>${escapeHtml(p.name)}</td><td>${escapeHtml(p.club)}</td>
+  <td class="rating">${p.ovr}</td><td>${p.age||"—"}</td><td>${money(p.price)}</td>
+  <td>${protectedPlayer?"Nie je na predaj":`<button onclick="buyPlayer('${p.id}')">Kúpiť</button>`}</td></tr>`;
+ }).join("")||"<tr><td colspan='6'>Nenašli sa žiadni hráči.</td></tr>";
 }
 
 function buyPlayer(id){
-  const p=state.players.find(x=>x.id===id);
-  if(!p||p.club===state.club)return;
-  if(p.ovr>=90){
-    alert("Tento hráč je kľúčový pre svoj klub a klub ho nechce predať.");
-    return;
-  }
-  if(state.budget<p.price){
-    alert("Nemáš dostatočný prestupový rozpočet.");
-    return;
-  }
-  const oldClub=p.club;
-  state.budget-=p.price;
-  p.club=state.club;
-  renderAll();
-  alert(`${p.name} prestupuje z ${oldClub} do ${state.club}.`);
+ const p=state.players.find(x=>x.id===id);
+ if(!p||p.club===state.club)return;
+ if(p.ovr>=90){alert("Tento hráč nie je na predaj.");return;}
+ if(state.budget<p.price){alert("Nemáš dostatočný rozpočet.");return;}
+ const oldClub=p.club;
+ state.budget-=p.price;
+ p.club=state.club;
+ renderAll();
+ alert(p.name+" prestúpil z "+oldClub+" do "+state.club+".");
 }
 
 function doTraining(){
-  const type=$("training-type").value;
-  const squad=myPlayers();
-  let amount=0;
-  squad.forEach(p=>{
-    if(type==="recovery") p.form=Math.min(99,p.form+5);
-    else p.form=Math.min(99,p.form+2);
-    amount++;
-  });
-  state.trainingCount++;
-  const names={
-    attack:"Útočný tréning",
-    defence:"Defenzívny tréning",
-    fitness:"Kondičný tréning",
-    tactics:"Taktický tréning",
-    recovery:"Regenerácia"
-  };
-  $("training-result").textContent=
-    `${names[type]} dokončený. Trénovalo ${amount} hráčov. Forma mužstva sa zlepšila.`;
-  renderAll();
+ const type=$("training-type").value;
+ const labels={attack:"Útočný tréning",defence:"Defenzívny tréning",fitness:"Kondičný tréning",tactics:"Taktický tréning",recovery:"Regenerácia"};
+ myPlayers().forEach(p=>p.form=Math.min(99,p.form+(type==="recovery"?5:2)));
+ state.trainingCount++;
+ $("training-result").textContent=labels[type]+" dokončený. Forma hráčov sa zlepšila.";
 }
 
 function renderCalendar(){
-  const events=[
-    {day:"Dnes",name:"Tímový tréning",type:"Tréning"},
-    {day:"O 2 dni",name:"Ligový zápas",type:"Zápas"},
-    {day:"O 4 dni",name:"Regeneračný tréning",type:"Tréning"},
-    {day:"O 7 dní",name:"Ligový zápas",type:"Zápas"},
-    {day:"O 9 dní",name:"Taktický tréning",type:"Tréning"}
-  ];
-  $("calendar-list").innerHTML=events.map(e=>`
-    <div class="player-card">
-      <small>${e.day} • ${e.type}</small><br><b>${e.name}</b>
-    </div>`).join("");
+ const events=[
+ ["Dnes","Tímový tréning","Tréning"],
+ ["O 2 dni","Ligový zápas","Zápas"],
+ ["O 4 dni","Regeneračný tréning","Tréning"],
+ ["O 7 dní","Ligový zápas","Zápas"],
+ ["O 9 dní","Taktický tréning","Tréning"]
+ ];
+ $("calendar-list").innerHTML=events.map(e=>`<div class="player">
+ <small>${e[0]} • ${e[2]}</small><br><b>${e[1]}</b></div>`).join("");
 }
 
 function renderAll(){
-  $("hud-coach").textContent=state.coach;
-  $("hud-club").textContent=state.club+" • "+state.league;
-  $("hud-budget").textContent=money(state.budget);
-  renderTeam();
-  renderSquad();
-  renderMarket();
-  renderCalendar();
+ $("hud-coach").textContent=state.coach;
+ $("hud-club").textContent=state.club+" • "+state.league;
+ $("hud-budget").textContent=money(state.budget);
+ renderTeam();renderSquad();renderMarket();renderCalendar();
 }
 
 function escapeHtml(value){
-  return String(value).replace(/[&<>"']/g,c=>({
-    "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
-  }[c]));
+ return String(value).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 }
 
 loadDatabase();
