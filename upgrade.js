@@ -1,16 +1,10 @@
-/* FOOTBALL MANAGER 2026/27
-   Aktualizácia 1 – zostavy, pozície, vek a trhové hodnoty
-*/
 (function () {
   'use strict';
 
   const SEASON_DATE = new Date(2026, 8, 12);
 
-  function safeEscape(value) {
-    if (typeof window.escapeHtml === 'function') {
-      return window.escapeHtml(value);
-    }
-    return String(value ?? '').replace(/[&<>"']/g, c => ({
+  function esc(v) {
+    return String(v ?? '').replace(/[&<>"']/g, c => ({
       '&': '&amp;',
       '<': '&lt;',
       '>': '&gt;',
@@ -19,17 +13,17 @@
     }[c]));
   }
 
-  function parsedBirthDate(value) {
-    if (!value) return null;
-    const s = String(value).trim();
+  function calcAge(birthdate) {
+    if (!birthdate) return 0;
+    const s = String(birthdate).trim();
     let d = null;
 
     if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
-      const parts = s.slice(0, 10).split('-').map(Number);
-      d = new Date(parts[0], parts[1] - 1, parts[2]);
+      const p = s.slice(0, 10).split('-').map(Number);
+      d = new Date(p[0], p[1] - 1, p[2]);
     } else if (/^\d{1,2}[./-]\d{1,2}[./-]\d{4}$/.test(s)) {
-      const parts = s.split(/[./-]/).map(Number);
-      d = new Date(parts[2], parts[1] - 1, parts[0]);
+      const p = s.split(/[./-]/).map(Number);
+      d = new Date(p[2], p[1] - 1, p[0]);
     } else {
       const parsed = new Date(s);
       if (!Number.isNaN(parsed.getTime())) {
@@ -37,35 +31,23 @@
       }
     }
 
-    if (!d || Number.isNaN(d.getTime()) || d > SEASON_DATE) return null;
-    return d;
-  }
-
-  function calculateAge(birthdate) {
-    const d = parsedBirthDate(birthdate);
-    if (!d) return 0;
-
+    if (!d || Number.isNaN(d.getTime()) || d > SEASON_DATE) return 0;
     let age = SEASON_DATE.getFullYear() - d.getFullYear();
-
     if (
       SEASON_DATE.getMonth() < d.getMonth() ||
-      (SEASON_DATE.getMonth() === d.getMonth() &&
-        SEASON_DATE.getDate() < d.getDate())
+      (SEASON_DATE.getMonth() === d.getMonth() && SEASON_DATE.getDate() < d.getDate())
     ) {
       age--;
     }
-
     return Math.max(0, age);
   }
 
-  window.ageFromDate = calculateAge;
+  window.ageFromDate = calcAge;
 
-  // Trhová hodnota: rating + vek + dostupný potenciál.
   window.estimateValue = function (p) {
-    const ovr = Math.max(1, Math.min(99, Number(p.ovr) || 1));
-    const age = Number(p.age) || 0;
-    const potential = Number(p.potential) || 0;
-
+    const ovr = Math.max(1, Math.min(99, Number(p && p.ovr) || 1));
+    const age = Number(p && p.age) || 0;
+    const pot = Number(p && p.potential) || 0;
     const base = Math.pow(Math.max(1, ovr - 45), 3) * 1200;
 
     let ageFactor = 1;
@@ -76,61 +58,32 @@
     else if (age > 0 && age <= 32) ageFactor = 0.7;
     else if (age > 32) ageFactor = 0.45;
 
-    const potentialBonus =
-      potential > ovr
-        ? Math.min(1.4, 1 + (potential - ovr) * 0.035)
-        : 1;
-
-    const raw = base * ageFactor * potentialBonus;
-
-    return Math.max(100000, Math.round(raw / 100000) * 100000);
+    const potBonus = pot > ovr ? Math.min(1.4, 1 + (pot - ovr) * 0.035) : 1;
+    return Math.max(100000, Math.round((base * ageFactor * potBonus) / 100000) * 100000);
   };
 
-  // Zachováme pôvodnú databázu a upravíme údaje hráčov po jej načítaní.
-  const originalConvertPlayers = window.convertPlayers;
-
-  if (typeof originalConvertPlayers === 'function') {
+  const prevConvert = window.convertPlayers;
+  if (typeof prevConvert === 'function') {
     window.convertPlayers = function (rows) {
-      const players = originalConvertPlayers(rows);
-
-      const byId = new Map(
-        (rows || []).map(row => [
-          String(row.player_id || '').trim(),
-          row
-        ])
-      );
-
+      const players = prevConvert(rows);
+      const map = new Map((rows || []).map(r => [String(r.player_id || '').trim(), r]));
       players.forEach(p => {
-        const row = byId.get(String(p.id));
-
+        const row = map.get(String(p.id));
         if (row) {
-          const age = calculateAge(row.birthdate);
+          const age = calcAge(row.birthdate);
           if (age > 0) p.age = age;
-
-          const possible = Number(
-            row.potential_rating ??
-            row.potential ??
-            row.potential_overall
-          );
-
-          if (
-            Number.isFinite(possible) &&
-            possible >= p.ovr &&
-            possible <= 99
-          ) {
-            p.potential = possible;
+          const pot = Number(row.potential_rating ?? row.potential ?? row.potential_overall);
+          if (Number.isFinite(pot) && pot >= p.ovr && pot <= 99) {
+            p.potential = pot;
           }
         }
-
         p.price = window.estimateValue(p);
       });
-
       return players;
     };
   }
 
-  // Rozloženie hráčov podľa zvolenej formácie.
-  const formationRows = {
+  const rowMap = {
     '4-3-3': [1, 4, 3, 3],
     '4-2-3-1': [1, 4, 2, 3, 1],
     '4-4-2': [1, 4, 4, 2],
@@ -145,44 +98,19 @@
     '4-1-2-1-2': [1, 4, 1, 2, 1, 2]
   };
 
-  const positionAliases = {
-    'GOALKEEPER': 'GK',
-    'GK': 'GK',
-    'CB': 'CB',
-    'LCB': 'CB',
-    'RCB': 'CB',
-    'CENTRE BACK': 'CB',
-    'CENTER BACK': 'CB',
-    'LB': 'LB',
-    'RB': 'RB',
-    'LWB': 'LWB',
-    'RWB': 'RWB',
-    'CDM': 'CDM',
-    'CM': 'CM',
-    'CAM': 'CAM',
-    'LM': 'LM',
-    'RM': 'RM',
-    'LW': 'LW',
-    'RW': 'RW',
-    'ST': 'ST',
-    'CF': 'CF'
-  };
-
-  function normalPosition(value) {
-    const key = String(value || '')
-      .trim()
-      .toUpperCase()
-      .replace(/[_-]+/g, ' ');
-
-    return positionAliases[key] || key;
+  function normPos(pos) {
+    const k = String(pos || '').trim().toUpperCase().replace(/[_-]+/g, ' ');
+    const map = {
+      'GOALKEEPER': 'GK', 'GK': 'GK',
+      'CB': 'CB', 'LCB': 'CB', 'RCB': 'CB', 'CENTRE BACK': 'CB', 'CENTER BACK': 'CB',
+      'LB': 'LB', 'RB': 'RB', 'LWB': 'LWB', 'RWB': 'RWB',
+      'CDM': 'CDM', 'CM': 'CM', 'CAM': 'CAM', 'LM': 'LM', 'RM': 'RM',
+      'LW': 'LW', 'RW': 'RW', 'ST': 'ST', 'CF': 'CF'
+    };
+    return map[k] || k;
   }
 
-  function allPositions(p) {
-    const values = [p.pos].concat(String(p.alt || '').split(/[,;/|]+/));
-    return [...new Set(values.map(normalPosition).filter(Boolean))];
-  }
-
-  function positionGroup(pos) {
+  function posGroup(pos) {
     if (pos === 'GK') return 'GK';
     if (['CB', 'LB', 'RB', 'LWB', 'RWB'].includes(pos)) return 'DEF';
     if (['CDM', 'CM', 'CAM', 'LM', 'RM'].includes(pos)) return 'MID';
@@ -190,73 +118,138 @@
     return 'OTHER';
   }
 
-  function roleRating(player, role) {
-    if (!player) {
-      return { rating: '—', warning: false };
+  function fitRating(player, role) {
+    if (!player) return { val: '—', warn: false };
+    const target = normPos(role);
+    const list = [player.pos]
+      .concat(String(player.alt || '').split(/[,;/|]+/))
+      .map(normPos)
+      .filter(Boolean);
+
+    if (list.includes(target)) {
+      return { val: player.ovr, warn: false };
     }
 
-    const target = normalPosition(role);
-    const positions = allPositions(player);
+    const g1 = posGroup(normPos(player.pos));
+    const g2 = posGroup(target);
+    let pen = 14;
+    if (g1 === g2 && g1 !== 'OTHER') pen = 4;
+    else if ((g1 === 'DEF' && g2 === 'MID') || (g1 === 'MID' && g2 === 'DEF')) pen = 9;
+    else if ((g1 === 'MID' && g2 === 'ATT') || (g1 === 'ATT' && g2 === 'MID')) pen = 8;
+    if (g1 === 'GK' || g2 === 'GK') pen = 28;
 
-    if (positions.includes(target)) {
-      return { rating: player.ovr, warning: false };
-    }
+    return { val: Math.max(1, (Number(player.ovr) || 50) - pen), warn: true };
+  }
 
-    const mainGroup = positionGroup(normalPosition(player.pos));
-    const targetGroup = positionGroup(target);
+  function getClubSquad() {
+    if (typeof state === 'undefined' || !state || !Array.isArray(state.players)) return [];
+    return state.players.filter(p => p.club === state.club);
+  }
 
-    let penalty = 14;
-    if (mainGroup === targetGroup && mainGroup !== 'OTHER') {
-      penalty = 4;
-    } else if (
-      (mainGroup === 'DEF' && targetGroup === 'MID') ||
-      (mainGroup === 'MID' && targetGroup === 'DEF')
-    ) {
-      penalty = 9;
-    } else if (
-      (mainGroup === 'MID' && targetGroup === 'ATT') ||
-      (mainGroup === 'ATT' && targetGroup === 'MID')
-    ) {
-      penalty = 8;
-    }
+  window.resetLineup = function () {
+    if (typeof state === 'undefined' || !state) return;
+    const squad = getClubSquad().slice();
+    const forms = (typeof FORMATIONS !== 'undefined' && FORMATIONS) || {};
+    const roles = forms[state.formation] || forms['4-3-3'] || ['GK','LB','CB','CB','RB','CDM','CM','CM','LW','ST','RW'];
+    const pool = squad.slice();
+    const chosen = [];
 
-    if (mainGroup === 'GK' || targetGroup === 'GK') {
-      penalty = 28;
-    }
+    roles.forEach(role => {
+      if (!pool.length) return;
+      pool.sort((a, b) => {
+        const ra = Number(fitRating(a, role).val) || 0;
+        const rb = Number(fitRating(b, role).val) || 0;
+        return rb - ra || (Number(b.ovr) || 0) - (Number(a.ovr) || 0);
+      });
+      chosen.push(pool.shift().id);
+    });
 
-    return {
-      rating: Math.max(1, Number(player.ovr) - penalty),
-      warning: true
+    state.lineup = chosen;
+    if (typeof selectedSlot !== 'undefined') selectedSlot = null;
+  };
+
+  window.playerButton = function (p) {
+    const idStr = String(p.id).replace(/'/g, '&#39;');
+    return (
+      '<div class="player">' +
+      '<b>' + esc(p.name) + '</b> ' +
+      '<span class="pill">' + esc(p.pos) + '</span> ' +
+      '<span class="rating">' + esc(p.ovr) + '</span> ' +
+      '<small>' + (p.age ? esc(p.age) + ' r.' : '') + '</small>' +
+      '<button class="dark" onclick="swapPlayer(\'' + idStr + '\')">Vybrať / vymeniť</button>' +
+      '</div>'
+    );
+  };
+
+  window.renderTeam = function () {
+    if (typeof state === 'undefined' || !state || !Array.isArray(state.players)) return;
+    const pitch = document.getElementById('pitch-players');
+    const benchEl = document.getElementById('bench');
+    const resEl = document.getElementById('reserves');
+    if (!pitch || !benchEl || !resEl) return;
+
+    const forms = (typeof FORMATIONS !== 'undefined' && FORMATIONS) || {};
+    const roles = forms[state.formation] || forms['4-3-3'] || ['GK','LB','CB','CB','RB','CDM','CM','CM','LW','ST','RW'];
+    const lineup = Array.isArray(state.lineup) ? state.lineup : [];
+    const sizes = rowMap[state.formation] || [1, 4, 3, 3];
+    const activeSlot = typeof selectedSlot !== 'undefined' ? selectedSlot : null;
+
+    let html = '';
+    let idx = 0;
+
+    sizes.forEach(count => {
+      html += '<div class="pitch-row">';
+      for (let i = 0; i < count && idx < 11; i++) {
+        const slot = idx++;
+        const pid = lineup[slot];
+        const p = state.players.find(x => String(x.id) === String(pid));
+        const role = roles[slot] || 'CM';
+        const fit = fitRating(p, role);
+        const idStr = p ? String(p.id).replace(/'/g, '&#39;') : '';
+
+        html +=
+          '<div class="slot' + (activeSlot === slot ? ' selected' : '') + '">' +
+          '<b>' + esc(role) + '</b><br>' +
+          (p ? esc(p.name) : 'Voľné') + '<br>' +
+          (p && p.age ? '<small>' + esc(p.age) + ' r.</small><br>' : '') +
+          '<span class="rating">' + (p ? esc(fit.val) : '-') + '</span>' +
+          (fit.warn ? '<br><small style="color:#ffd27a">⚠️ Pozícia</small>' : '') +
+          '<button onclick="swapPlayer(\'' + idStr + '\')">Vybrať</button>' +
+          '</div>';
+      }
+      html += '</div>';
+    });
+
+    pitch.innerHTML = html;
+
+    const bench = getClubSquad()
+      .filter(p => !lineup.some(id => String(id) === String(p.id)))
+      .sort((a, b) => (Number(b.ovr) || 0) - (Number(a.ovr) || 0));
+
+    benchEl.innerHTML =
+      bench.slice(0, 7).map(p => window.playerButton(p)).join('') ||
+      "<p class='muted'>Lavička je prázdna.</p>";
+
+    resEl.innerHTML =
+      bench.slice(7).map(p => window.playerButton(p)).join('') ||
+      "<p class='muted'>Žiadni ďalší hráči.</p>";
+  };
+
+  const prevSquad = window.renderSquad;
+  if (typeof prevSquad === 'function') {
+    window.renderSquad = function () {
+      getClubSquad().forEach(p => { p.price = window.estimateValue(p); });
+      prevSquad();
     };
   }
 
-  // Bezpečné automatické vyberanie jedenástky podľa vhodnosti na pozície.
-  window.resetLineup = function () {
-    if (!state || !Array.isArray(state.players)) return;
-    const squad = (typeof window.myPlayers === 'function'
-      ? window.myPlayers()
-      : state.players.filter(p => p.club === state.club)
-    ).slice();
-
-    const formMap = window.FORMATIONS || {};
-    const roles = formMap[state.formation] || formMap['4-3-3'] || [];
-    const chosen = [];
-
-    if (roles.length) {
-      const available = squad.slice();
-      roles.forEach(role => {
-        if (!available.length) return;
-        available.sort((a, b) => {
-          const scoreA = roleRating(a, role).rating;
-          const scoreB = roleRating(b, role).rating;
-          return (Number(scoreB) || 0) - (Number(scoreA) || 0) || (Number(b.ovr) || 0) - (Number(a.ovr) || 0);
-        });
-        chosen.push(available.shift().id);
-      });
-    } else {
-      chosen.push(...squad.sort((a, b) => (Number(b.ovr) || 0) - (Number(a.ovr) || 0)).slice(0, 11).map(p => p.id));
-    }
-
-    state.lineup = chosen;
-    window.selectedSlot = null;
-  };
+  const prevMarket = window.renderMarket;
+  if (typeof prevMarket === 'function') {
+    window.renderMarket = function () {
+      if (typeof state !== 'undefined' && state && Array.isArray(state.players)) {
+        state.players.forEach(p => { p.price = window.estimateValue(p); });
+      }
+      prevMarket();
+    };
+  }
+})();
