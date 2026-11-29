@@ -1,3 +1,6 @@
+/* FOOTBALL MANAGER 2026/27
+   Aktualizácia – prehľadné zobrazenie zostavy, lavičky a rezerv
+*/
 (function () {
   'use strict';
 
@@ -83,21 +86,6 @@
     };
   }
 
-  const rowMap = {
-    '4-3-3': [1, 4, 3, 3],
-    '4-2-3-1': [1, 4, 2, 3, 1],
-    '4-4-2': [1, 4, 4, 2],
-    '4-1-4-1': [1, 4, 1, 4, 1],
-    '4-3-2-1': [1, 4, 3, 2, 1],
-    '4-2-2-2': [1, 4, 2, 2, 2],
-    '3-4-3': [1, 3, 4, 3],
-    '3-5-2': [1, 3, 5, 2],
-    '5-3-2': [1, 5, 3, 2],
-    '5-2-3': [1, 5, 2, 3],
-    '4-5-1': [1, 4, 5, 1],
-    '4-1-2-1-2': [1, 4, 1, 2, 1, 2]
-  };
-
   function normPos(pos) {
     const k = String(pos || '').trim().toUpperCase().replace(/[_-]+/g, ' ');
     const map = {
@@ -146,11 +134,16 @@
     return state.players.filter(p => p.club === state.club);
   }
 
+  function getRoles() {
+    const forms = (typeof FORMATIONS !== 'undefined' && FORMATIONS) || {};
+    const list = forms[state.formation] || forms['4-3-3'] || ['GK','LB','CB','CB','RB','CDM','CM','CM','LW','ST','RW'];
+    return list.slice(0, 11);
+  }
+
   window.resetLineup = function () {
     if (typeof state === 'undefined' || !state) return;
     const squad = getClubSquad().slice();
-    const forms = (typeof FORMATIONS !== 'undefined' && FORMATIONS) || {};
-    const roles = forms[state.formation] || forms['4-3-3'] || ['GK','LB','CB','CB','RB','CDM','CM','CM','LW','ST','RW'];
+    const roles = getRoles();
     const pool = squad.slice();
     const chosen = [];
 
@@ -164,19 +157,116 @@
       chosen.push(pool.shift().id);
     });
 
+    while (chosen.length < Math.min(11, squad.length)) {
+      const next = squad.find(p => !chosen.includes(p.id));
+      if (!next) break;
+      chosen.push(next.id);
+    }
+
     state.lineup = chosen;
     if (typeof selectedSlot !== 'undefined') selectedSlot = null;
   };
 
+  const style = document.createElement('style');
+  style.textContent = `
+    .lineup-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 8px;
+      margin: 10px 0;
+    }
+    .lineup-card {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      background: #102d22;
+      border: 1px solid #65b88b;
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .lineup-card.selected {
+      outline: 3px solid #ffe27a;
+      background: #163d2e;
+    }
+    .lineup-meta {
+      min-width: 0;
+      flex: 1;
+    }
+    .lineup-top {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .lineup-role {
+      background: #1c7549;
+      color: #e9fff2;
+      font-weight: 800;
+      font-size: 12px;
+      padding: 3px 8px;
+      border-radius: 6px;
+    }
+    .lineup-name {
+      font-weight: 700;
+      font-size: 14px;
+      color: #ffffff;
+    }
+    .lineup-sub {
+      font-size: 12px;
+      color: #c5e6d4;
+      margin-top: 3px;
+    }
+    .lineup-warn {
+      color: #ffd27a;
+      font-weight: 700;
+    }
+    .lineup-action {
+      width: auto;
+      min-width: 96px;
+      margin: 0;
+      padding: 8px 10px;
+      font-size: 12px;
+      background: #d8f6e5;
+      color: #103b26;
+    }
+    .bench-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      background: var(--panel2);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 9px 11px;
+      margin: 6px 0;
+    }
+    .bench-info {
+      min-width: 0;
+      flex: 1;
+    }
+    .bench-btn {
+      width: auto;
+      min-width: 112px;
+      margin: 0;
+      padding: 8px 10px;
+      font-size: 12px;
+    }
+  `;
+  document.head.appendChild(style);
+
   window.playerButton = function (p) {
     const idStr = String(p.id).replace(/'/g, '&#39;');
+    const ageText = p.age ? ' • ' + esc(p.age) + ' r.' : '';
     return (
-      '<div class="player">' +
+      '<div class="bench-row">' +
+      '<div class="bench-info">' +
       '<b>' + esc(p.name) + '</b> ' +
       '<span class="pill">' + esc(p.pos) + '</span> ' +
-      '<span class="rating">' + esc(p.ovr) + '</span> ' +
-      '<small>' + (p.age ? esc(p.age) + ' r.' : '') + '</small>' +
-      '<button class="dark" onclick="swapPlayer(\'' + idStr + '\')">Vybrať / vymeniť</button>' +
+      '<span class="rating">OVR ' + esc(p.ovr) + '</span>' +
+      '<small>' + ageText + '</small>' +
+      '</div>' +
+      '<button class="dark bench-btn" onclick="swapPlayer(\'' + idStr + '\')">Vymeniť</button>' +
       '</div>'
     );
   };
@@ -188,38 +278,40 @@
     const resEl = document.getElementById('reserves');
     if (!pitch || !benchEl || !resEl) return;
 
-    const forms = (typeof FORMATIONS !== 'undefined' && FORMATIONS) || {};
-    const roles = forms[state.formation] || forms['4-3-3'] || ['GK','LB','CB','CB','RB','CDM','CM','CM','LW','ST','RW'];
+    const roles = getRoles();
     const lineup = Array.isArray(state.lineup) ? state.lineup : [];
-    const sizes = rowMap[state.formation] || [1, 4, 3, 3];
     const activeSlot = typeof selectedSlot !== 'undefined' ? selectedSlot : null;
 
-    let html = '';
-    let idx = 0;
+    let html = '<div class="lineup-grid">';
+    for (let slot = 0; slot < 11; slot++) {
+      const pid = lineup[slot];
+      const p = state.players.find(x => String(x.id) === String(pid));
+      const role = roles[slot] || 'CM';
+      const fit = fitRating(p, role);
+      const idStr = p ? String(p.id).replace(/'/g, '&#39;') : '';
+      const selectedClass = activeSlot === slot ? ' selected' : '';
+      const agePart = p && p.age ? ' • ' + esc(p.age) + ' r.' : '';
+      const origPart = p ? ' • pôv. OVR ' + esc(p.ovr) : '';
+      const warnPart = fit.warn ? ' • <span class="lineup-warn">⚠️ Iná pozícia</span>' : '';
 
-    sizes.forEach(count => {
-      html += '<div class="pitch-row">';
-      for (let i = 0; i < count && idx < 11; i++) {
-        const slot = idx++;
-        const pid = lineup[slot];
-        const p = state.players.find(x => String(x.id) === String(pid));
-        const role = roles[slot] || 'CM';
-        const fit = fitRating(p, role);
-        const idStr = p ? String(p.id).replace(/'/g, '&#39;') : '';
-
-        html +=
-          '<div class="slot' + (activeSlot === slot ? ' selected' : '') + '">' +
-          '<b>' + esc(role) + '</b><br>' +
-          (p ? esc(p.name) : 'Voľné') + '<br>' +
-          (p && p.age ? '<small>' + esc(p.age) + ' r.</small><br>' : '') +
-          '<span class="rating">' + (p ? esc(fit.val) : '-') + '</span>' +
-          (fit.warn ? '<br><small style="color:#ffd27a">⚠️ Pozícia</small>' : '') +
-          '<button onclick="swapPlayer(\'' + idStr + '\')">Vybrať</button>' +
-          '</div>';
-      }
-      html += '</div>';
-    });
-
+      html +=
+        '<div class="lineup-card' + selectedClass + '">' +
+        '<div class="lineup-meta">' +
+        '<div class="lineup-top">' +
+        '<span class="lineup-role">' + esc(role) + '</span>' +
+        '<span class="lineup-name">' + (p ? esc(p.name) : 'Voľné miesto') + '</span>' +
+        '<span class="rating">' + (p ? 'Poz. ' + esc(fit.val) : '-') + '</span>' +
+        '</div>' +
+        '<div class="lineup-sub">' +
+        (p ? (esc(p.pos) + agePart + origPart + warnPart) : 'Priraď hráča z lavičky') +
+        '</div>' +
+        '</div>' +
+        '<button class="lineup-action" onclick="swapPlayer(\'' + idStr + '\')">' +
+        (activeSlot === slot ? 'Zrušiť' : 'Vybrať') +
+        '</button>' +
+        '</div>';
+    }
+    html += '</div>';
     pitch.innerHTML = html;
 
     const bench = getClubSquad()
