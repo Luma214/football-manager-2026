@@ -1,5 +1,6 @@
 /* FOOTBALL MANAGER 2026/27
-   Aktualizácia – rovnaké malé kocky, vrstvy formácie a rýchle striedanie
+   Aktualizácia – jednotné kartičky, striedačka + rezervy + výmeny medzi nimi,
+   modernejší dizajn celej hry a úvodné menu s tlačidlom "Hrať" a podpisom autora.
 */
 (function () {
   'use strict';
@@ -16,7 +17,7 @@
     }[c]));
   }
 
-  function lastOrShortName(fullName) {
+  function shortName(fullName) {
     const clean = String(fullName || '').trim();
     if (!clean) return 'Voľné';
     const parts = clean.split(/\s+/);
@@ -149,7 +150,6 @@
     return list.slice(0, 11);
   }
 
-  // Rozdelenie 11 slotov do vizuálnych línií podľa formácie (aby CAM/ofenzíva boli vyššie než CDM/CM).
   function getLineRows(formation, roles) {
     const map = {
       '4-3-3': [1, 4, 3, 3],
@@ -168,11 +168,9 @@
 
     if (map[formation]) return map[formation];
 
-    // Ak príde vlastná formácia, rozdelíme ju prirodzene podľa pozícií
     const rows = [];
     let current = [];
     let prevTier = -1;
-
     const tierOf = r => {
       const p = normPos(r);
       if (p === 'GK') return 0;
@@ -197,6 +195,30 @@
     return rows.length ? rows : [1, 4, 3, 3];
   }
 
+  // Udržiavame poradie hráčov mimo základnej zostavy pre striedačku a rezervný tím.
+  function ensureSquadOrder() {
+    if (typeof state === 'undefined' || !state) return;
+    if (!Array.isArray(state.lineup)) state.lineup = [];
+    const squad = getClubSquad();
+    const lineupSet = new Set(state.lineup.map(x => String(x)));
+    const benchPool = squad
+      .filter(p => !lineupSet.has(String(p.id)))
+      .sort((a, b) => (Number(b.ovr) || 0) - (Number(a.ovr) || 0))
+      .map(p => p.id);
+
+    if (!Array.isArray(state.squadOrder)) {
+      state.squadOrder = benchPool;
+    } else {
+      const existing = state.squadOrder.filter(id => !lineupSet.has(String(id)) && squad.some(p => String(p.id) === String(id)));
+      const missing = benchPool.filter(id => !existing.some(e => String(e) === String(id)));
+      state.squadOrder = existing.concat(missing);
+    }
+    return state.squadOrder;
+  }
+
+  // Stav pre výber ľubovoľného hráča (z ihriska, striedačky alebo rezerv) na výmenu.
+  let selectedTarget = null; // { zone: 'lineup'|'bench'|'reserves', index: number, id: string }
+
   window.resetLineup = function () {
     if (typeof state === 'undefined' || !state) return;
     const squad = getClubSquad().slice();
@@ -215,238 +237,469 @@
     });
 
     state.lineup = chosen;
+    state.squadOrder = null;
+    ensureSquadOrder();
+    selectedTarget = null;
     if (typeof selectedSlot !== 'undefined') selectedSlot = null;
   };
 
-  // Praktickejšie striedanie: kliknutie na slot v zostave vyberie/zruší slot, kliknutie na hráča z lavičky/rezervy vymení.
-  window.swapPlayer = function (id) {
+  window.selectOrSwap = function (zone, index, id) {
     if (typeof state === 'undefined' || !state) return;
     if (!Array.isArray(state.lineup)) state.lineup = [];
-
+    const order = ensureSquadOrder() || [];
     const msgEl = document.getElementById('swap-message');
-    const activeSlot = typeof selectedSlot !== 'undefined' ? selectedSlot : null;
     const idStr = String(id || '');
 
-    // Ak klikol na slot v zostave
-    const lineupIdx = idStr ? state.lineup.findIndex(x => String(x) === idStr) : -1;
+    const findPlayerName = pid => {
+      const pl = state.players.find(x => String(x.id) === String(pid));
+      return pl ? pl.name : 'Voľné miesto';
+    };
 
-    if (activeSlot === null) {
-      if (lineupIdx >= 0) {
-        if (typeof selectedSlot !== 'undefined') selectedSlot = lineupIdx;
-        const p = state.players.find(x => String(x.id) === idStr);
-        if (msgEl) {
-          msgEl.textContent = 'Vybraný ' + (p ? p.name : 'hráč') + ' — teraz klikni na hráča z lavičky alebo rezervy (alebo znova sem pre zrušenie).';
-        }
-        window.renderTeam();
-      } else if (msgEl) {
-        msgEl.textContent = 'Najskôr klikni na hráča v zostave, ktorého chceš vymeniť.';
+    if (!selectedTarget) {
+      if (!idStr && zone !== 'lineup') return;
+      selectedTarget = { zone, index: Number(index), id: idStr };
+      if (zone === 'lineup' && typeof selectedSlot !== 'undefined') {
+        selectedSlot = Number(index);
       }
+      if (msgEl) {
+        msgEl.textContent = 'Vybraný: ' + findPlayerName(idStr) + ' — klikni na iného hráča na výmenu (alebo znova na rovnakého pre zrušenie).';
+      }
+      window.renderTeam();
       return;
     }
 
-    // Druhé kliknutie na ten istý slot zruší výber
-    if (lineupIdx === activeSlot) {
+    // Opätovné kliknutie na toho istého hráča zruší výber
+    if (selectedTarget.zone === zone && Number(selectedTarget.index) === Number(index)) {
+      selectedTarget = null;
       if (typeof selectedSlot !== 'undefined') selectedSlot = null;
       if (msgEl) msgEl.textContent = 'Výber zrušený.';
       window.renderTeam();
       return;
     }
 
-    if (!idStr) return;
-    const targetPlayer = state.players.find(x => String(x.id) === idStr);
-    if (!targetPlayer) return;
+    const a = selectedTarget;
+    const b = { zone, index: Number(index), id: idStr };
 
-    const prevInSlot = state.lineup[activeSlot];
-    if (lineupIdx >= 0) {
-      state.lineup[activeSlot] = targetPlayer.id;
-      state.lineup[lineupIdx] = prevInSlot;
-    } else {
-      state.lineup[activeSlot] = targetPlayer.id;
-    }
+    const getIdAt = item => {
+      if (item.zone === 'lineup') return state.lineup[item.index] ?? null;
+      return order[item.index] ?? null;
+    };
 
+    const setIdAt = (item, val) => {
+      if (item.zone === 'lineup') {
+        state.lineup[item.index] = val;
+      } else {
+        order[item.index] = val;
+      }
+    };
+
+    const valA = getIdAt(a);
+    const valB = getIdAt(b);
+
+    setIdAt(a, valB);
+    setIdAt(b, valA);
+
+    // Očistíme prípadné prázdne položky v zozname náhradníkov/rezerv
+    state.squadOrder = order.filter(Boolean);
+
+    selectedTarget = null;
     if (typeof selectedSlot !== 'undefined') selectedSlot = null;
     if (msgEl) {
-      msgEl.textContent = 'Zaradený ' + targetPlayer.name + ' do zostavy.';
+      msgEl.textContent = 'Vymenené: ' + findPlayerName(valA) + ' ↔ ' + findPlayerName(valB) + '.';
     }
     window.renderTeam();
   };
 
+  // Zachováme kompatibilitu pre prípadné staré volania swapPlayer(id)
+  window.swapPlayer = function (id) {
+    if (typeof state === 'undefined' || !state) return;
+    const idStr = String(id || '');
+    const lIdx = state.lineup ? state.lineup.findIndex(x => String(x) === idStr) : -1;
+    if (lIdx >= 0) {
+      window.selectOrSwap('lineup', lIdx, idStr);
+      return;
+    }
+    const order = ensureSquadOrder() || [];
+    const oIdx = order.findIndex(x => String(x) === idStr);
+    if (oIdx >= 0) {
+      const zone = oIdx < 7 ? 'bench' : 'reserves';
+      window.selectOrSwap(zone, oIdx, idStr);
+    }
+  };
+
+  // Vylepšenie úvodného menu: najprv tlačidlo "Hrať" a podpis autora "Tvorca hry: Michal Erdely"
+  function enhanceStartMenu() {
+    const startBtn =
+      document.getElementById('start-btn') ||
+      document.getElementById('btn-start') ||
+      Array.from(document.querySelectorAll('button')).find(b =>
+        /začať|nová kariéra|hrať/i.test((b.textContent || '').trim())
+      );
+
+    const nameInput =
+      document.getElementById('manager-name') ||
+      document.getElementById('player-name') ||
+      document.querySelector('input[type="text"]');
+
+    const menuContainer =
+      (nameInput && (nameInput.closest('.card, .panel, .box, form, section, div') || nameInput.parentElement)) ||
+      (startBtn && startBtn.parentElement);
+
+    if (!menuContainer || menuContainer.dataset.fmMenuUpgraded === '1') return;
+    menuContainer.dataset.fmMenuUpgraded = '1';
+
+    // Ak je v menu pole na meno, skryjeme ho kým používateľ neklikne na "Hrať"
+    const setupBlocks = [];
+    if (nameInput) {
+      const row = nameInput.closest('.row, .field, .form-group, label, p, div') || nameInput;
+      if (row && row !== menuContainer && !setupBlocks.includes(row)) {
+        setupBlocks.push(row);
+      }
+    }
+    Array.from(menuContainer.querySelectorAll('select, input')).forEach(el => {
+      const wrap = el.closest('.row, .field, .form-group, label, p, div') || el;
+      if (wrap && wrap !== menuContainer && !setupBlocks.includes(wrap) && (!startBtn || !wrap.contains(startBtn))) {
+        setupBlocks.push(wrap);
+      }
+    });
+
+    if (setupBlocks.length > 0 && startBtn) {
+      setupBlocks.forEach(blk => {
+        blk.dataset.fmSetupHidden = '1';
+        blk.style.display = 'none';
+      });
+
+      const playGateBtn = document.createElement('button');
+      playGateBtn.type = 'button';
+      playGateBtn.className = 'fm-play-gate-btn';
+      playGateBtn.textContent = 'Hrať';
+
+      startBtn.style.display = 'none';
+      startBtn.parentNode.insertBefore(playGateBtn, startBtn);
+
+      playGateBtn.addEventListener('click', function () {
+        setupBlocks.forEach(blk => {
+          blk.style.display = '';
+        });
+        playGateBtn.style.display = 'none';
+        startBtn.style.display = '';
+        if (nameInput) nameInput.focus();
+      });
+    }
+
+    if (!menuContainer.querySelector('.fm-author-credit')) {
+      const credit = document.createElement('div');
+      credit.className = 'fm-author-credit';
+      credit.textContent = 'Tvorca hry: Michal Erdely';
+      menuContainer.appendChild(credit);
+    }
+  }
+
   const style = document.createElement('style');
   style.textContent = `
-    #tab-team .pitch {
-      background: linear-gradient(180deg, #124d32 0%, #17613f 55%, #124d32 100%) !important;
-      border: 2px solid #59ad82 !important;
-      border-radius: 14px !important;
-      padding: 10px 6px !important;
+    :root {
+      --fm-bg: #0c121b;
+      --fm-surface: #141d2b;
+      --fm-surface-2: #1b273a;
+      --fm-border: #2a3a54;
+      --fm-accent: #38d989;
+      --fm-accent-soft: rgba(56, 217, 137, 0.14);
+      --fm-warn: #ffc857;
+      --fm-text: #f3f7fc;
+      --fm-muted: #93a4bc;
     }
+
+    body {
+      background: radial-gradient(circle at top, #152236 0%, var(--fm-bg) 62%) !important;
+      color: var(--fm-text) !important;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+    }
+
+    .card, .panel, .box, .menu-box {
+      background: rgba(20, 29, 43, 0.92) !important;
+      border: 1px solid var(--fm-border) !important;
+      border-radius: 14px !important;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28) !important;
+    }
+
+    button, .btn {
+      border-radius: 10px !important;
+      transition: transform 0.1s ease, filter 0.15s ease, background-color 0.15s ease !important;
+    }
+    button:active, .btn:active {
+      transform: scale(0.98) !important;
+    }
+
+    .fm-play-gate-btn {
+      width: 100%;
+      padding: 13px 16px;
+      margin: 10px 0 6px;
+      border: none;
+      border-radius: 12px !important;
+      background: linear-gradient(135deg, #2ec47c 0%, #1b995d 100%) !important;
+      color: #07160f !important;
+      font-size: 16px !important;
+      font-weight: 800 !important;
+      letter-spacing: 0.4px;
+      cursor: pointer;
+      box-shadow: 0 6px 18px rgba(46, 196, 124, 0.3);
+    }
+
+    .fm-author-credit {
+      margin-top: 14px;
+      padding-top: 10px;
+      border-top: 1px solid rgba(147, 164, 188, 0.18);
+      text-align: center;
+      font-size: 12px;
+      color: var(--fm-muted);
+      letter-spacing: 0.2px;
+    }
+
+    /* Zjednotené kartičky vo všetkých formáciách */
+    #tab-team .pitch {
+      position: relative;
+      background:
+        linear-gradient(180deg, rgba(16, 77, 49, 0.96) 0%, rgba(22, 102, 65, 0.96) 50%, rgba(16, 77, 49, 0.96) 100%) !important;
+      border: 1.5px solid rgba(114, 214, 162, 0.45) !important;
+      border-radius: 16px !important;
+      padding: 10px 6px !important;
+      box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.32) !important;
+    }
+
     #tab-team .pitch-row {
       display: flex !important;
       flex-direction: row !important;
+      flex-wrap: nowrap !important;
       justify-content: center !important;
       align-items: center !important;
-      gap: 6px !important;
-      margin: 10px 0 !important;
+      gap: 5px !important;
+      margin: 9px 0 !important;
     }
+
     #tab-team .slot,
-    #tab-team .fm-tile {
-      flex: 0 0 74px !important;
-      width: 74px !important;
-      height: 74px !important;
-      min-width: 74px !important;
-      max-width: 74px !important;
-      min-height: 74px !important;
-      max-height: 74px !important;
+    #tab-team .fm-uniform-card {
+      flex: 0 0 64px !important;
+      width: 64px !important;
+      height: 68px !important;
+      min-width: 64px !important;
+      max-width: 64px !important;
+      min-height: 68px !important;
+      max-height: 68px !important;
       box-sizing: border-box !important;
       display: flex !important;
       flex-direction: column !important;
       justify-content: space-between !important;
       align-items: center !important;
-      background: #10261d !important;
-      border: 1px solid #58a67e !important;
-      border-radius: 9px !important;
+      background: rgba(12, 22, 34, 0.94) !important;
+      border: 1px solid rgba(133, 219, 174, 0.38) !important;
+      border-radius: 10px !important;
       padding: 5px 4px !important;
       margin: 0 !important;
-      font-size: 10px !important;
-      text-align: center !important;
       cursor: pointer !important;
+      user-select: none !important;
       overflow: hidden !important;
+      box-shadow: 0 3px 8px rgba(0, 0, 0, 0.25);
     }
-    #tab-team .fm-tile.selected {
-      border: 2px solid #ffd166 !important;
-      background: #23331c !important;
+
+    #tab-team .fm-uniform-card.selected {
+      border: 2px solid var(--fm-warn) !important;
+      background: rgba(42, 39, 18, 0.96) !important;
     }
-    #tab-team .fm-tile.warn {
-      border-color: #f0ad4e !important;
+
+    #tab-team .fm-uniform-card.warn {
+      border-color: rgba(255, 200, 87, 0.75) !important;
     }
-    #tab-team .fm-tile-top {
+
+    #tab-team .fm-u-top {
       width: 100%;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      font-size: 9px;
+      font-size: 8.5px;
       font-weight: 800;
       line-height: 1;
     }
-    #tab-team .fm-tile-pos {
+
+    #tab-team .fm-u-pos {
       color: #9be7be;
+      background: rgba(155, 231, 190, 0.14);
+      padding: 1px 4px;
+      border-radius: 4px;
     }
-    #tab-team .fm-tile-ovr {
-      color: #40d98a;
-      font-size: 11px;
+
+    #tab-team .fm-u-ovr {
+      color: var(--fm-accent);
+      font-size: 10.5px;
     }
-    #tab-team .fm-tile-ovr.warn-txt {
-      color: #ffd166;
+
+    #tab-team .fm-u-ovr.warn-txt {
+      color: var(--fm-warn);
     }
-    #tab-team .fm-tile-name {
+
+    #tab-team .fm-u-name {
       width: 100%;
-      font-size: 9.5px;
+      text-align: center;
+      font-size: 9px;
       font-weight: 700;
-      color: #f4f6fb;
+      color: var(--fm-text);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
       line-height: 1.15;
     }
-    #tab-team .fm-tile-bot {
+
+    #tab-team .fm-u-sub {
       width: 100%;
-      font-size: 8.5px;
-      color: #b7c9c0;
+      text-align: center;
+      font-size: 8px;
+      color: var(--fm-muted);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
       line-height: 1;
     }
-    #tab-team .fm-tile-bot.warn-txt {
-      color: #ffd166;
+
+    #tab-team .fm-u-sub.warn-txt {
+      color: var(--fm-warn);
       font-weight: 700;
     }
-    #tab-team .fm-bench-row {
+
+    /* Kompaktné riadky striedačky a rezervného tímu */
+    #tab-team .fm-squad-section-title {
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.3px;
+      color: #cfe0f5;
+      margin: 12px 0 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    #tab-team .fm-squad-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 6px;
-      background: var(--panel2);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 6px 8px;
-      margin: 5px 0;
+      background: var(--fm-surface-2);
+      border: 1px solid var(--fm-border);
+      border-radius: 9px;
+      padding: 5px 8px;
+      margin: 4px 0;
     }
-    #tab-team .fm-bench-main {
+
+    #tab-team .fm-squad-row.selected {
+      border: 1.5px solid var(--fm-warn);
+      background: #2b2817;
+    }
+
+    #tab-team .fm-squad-info {
       display: flex;
       align-items: center;
       gap: 6px;
       min-width: 0;
       flex: 1;
     }
-    #tab-team .fm-bench-ovr {
+
+    #tab-team .fm-squad-ovr {
       font-size: 11px;
       font-weight: 800;
-      color: var(--green);
-      min-width: 22px;
-    }
-    #tab-team .fm-bench-pos {
-      font-size: 9px;
-      font-weight: 700;
-      background: #111a29;
+      color: var(--fm-accent);
+      background: var(--fm-accent-soft);
       padding: 2px 5px;
       border-radius: 5px;
-      color: #d6e0f0;
+      min-width: 24px;
+      text-align: center;
     }
-    #tab-team .fm-bench-name {
-      font-size: 12px;
+
+    #tab-team .fm-squad-pos {
+      font-size: 9px;
       font-weight: 700;
+      color: #d7e3f4;
+      background: #0e1622;
+      padding: 2px 5px;
+      border-radius: 5px;
+    }
+
+    #tab-team .fm-squad-name {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--fm-text);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    #tab-team .fm-bench-age {
+
+    #tab-team .fm-squad-age {
       font-size: 10px;
-      color: var(--muted);
+      color: var(--fm-muted);
       white-space: nowrap;
     }
-    #tab-team .fm-bench-btn {
+
+    #tab-team .fm-squad-btn {
       width: auto !important;
       margin: 0 !important;
-      padding: 5px 9px !important;
-      font-size: 11px !important;
+      padding: 4px 8px !important;
+      font-size: 10.5px !important;
+      font-weight: 700 !important;
       border-radius: 7px !important;
-      background: #2b3c57 !important;
-      color: #fff !important;
-      border: 1px solid #455c82 !important;
+      background: #283852 !important;
+      color: #eef4fc !important;
+      border: 1px solid #41587d !important;
       white-space: nowrap;
+      cursor: pointer;
     }
-    @media (max-width: 390px) {
+
+    @media (max-width: 380px) {
+      #tab-team .pitch-row {
+        gap: 3px !important;
+      }
       #tab-team .slot,
-      #tab-team .fm-tile {
-        flex: 0 0 66px !important;
-        width: 66px !important;
-        height: 68px !important;
-        min-width: 66px !important;
-        max-width: 66px !important;
-        min-height: 68px !important;
-        max-height: 68px !important;
+      #tab-team .fm-uniform-card {
+        flex: 0 0 56px !important;
+        width: 56px !important;
+        height: 64px !important;
+        min-width: 56px !important;
+        max-width: 56px !important;
+        min-height: 64px !important;
+        max-height: 64px !important;
       }
     }
   `;
   document.head.appendChild(style);
 
-  window.playerButton = function (p) {
+  function renderSquadListRow(p, zone, index) {
     const idStr = String(p.id).replace(/'/g, '&#39;');
     const ageStr = p.age ? esc(p.age) + ' r.' : '';
+    const isSel =
+      selectedTarget &&
+      selectedTarget.zone === zone &&
+      Number(selectedTarget.index) === Number(index);
+
     return (
-      '<div class="fm-bench-row">' +
-        '<div class="fm-bench-main">' +
-          '<span class="fm-bench-ovr">' + esc(p.ovr) + '</span>' +
-          '<span class="fm-bench-pos">' + esc(p.pos) + '</span>' +
-          '<span class="fm-bench-name">' + esc(p.name) + '</span>' +
-          (ageStr ? '<span class="fm-bench-age">' + ageStr + '</span>' : '') +
+      '<div class="fm-squad-row' + (isSel ? ' selected' : '') + '">' +
+        '<div class="fm-squad-info">' +
+          '<span class="fm-squad-ovr">' + esc(p.ovr) + '</span>' +
+          '<span class="fm-squad-pos">' + esc(p.pos) + '</span>' +
+          '<span class="fm-squad-name">' + esc(p.name) + '</span>' +
+          (ageStr ? '<span class="fm-squad-age">' + ageStr + '</span>' : '') +
         '</div>' +
-        '<button type="button" class="fm-bench-btn" onclick="swapPlayer(\'' + idStr + '\')">Vymeniť</button>' +
+        '<button type="button" class="fm-squad-btn" onclick="selectOrSwap(\'' + zone + '\',' + index + ',\'' + idStr + '\')">' +
+          (isSel ? 'Zrušiť' : 'Vymeniť') +
+        '</button>' +
       '</div>'
     );
+  }
+
+  window.playerButton = function (p) {
+    const order = ensureSquadOrder() || [];
+    const idx = order.findIndex(id => String(id) === String(p.id));
+    const zone = idx >= 0 && idx < 7 ? 'bench' : 'reserves';
+    return renderSquadListRow(p, zone, Math.max(0, idx));
   };
 
   window.renderTeam = function () {
+    enhanceStartMenu();
     if (typeof state === 'undefined' || !state || !Array.isArray(state.players)) return;
     const pitch = document.getElementById('pitch-players');
     const benchEl = document.getElementById('bench');
@@ -456,7 +709,7 @@
     const roles = getFormationRoles();
     const lineup = Array.isArray(state.lineup) ? state.lineup : [];
     const rows = getLineRows(state.formation, roles);
-    const activeSlot = typeof selectedSlot !== 'undefined' ? selectedSlot : null;
+    const order = ensureSquadOrder() || [];
 
     let html = '';
     let idx = 0;
@@ -470,27 +723,30 @@
         const role = roles[slot] || 'CM';
         const fit = fitRating(p, role);
         const idStr = p ? String(p.id).replace(/'/g, '&#39;') : '';
-        const isSel = activeSlot === slot;
+        const isSel =
+          selectedTarget &&
+          selectedTarget.zone === 'lineup' &&
+          Number(selectedTarget.index) === slot;
 
         const cls =
-          'fm-tile' +
+          'fm-uniform-card' +
           (isSel ? ' selected' : '') +
           (fit.warn ? ' warn' : '');
 
-        const botText = isSel
+        const subText = isSel
           ? 'VYBRANÝ'
           : (fit.warn
               ? '! ' + esc(p.pos)
               : (p && p.age ? esc(p.age) + ' r.' : '—'));
 
         html +=
-          '<div class="' + cls + '" onclick="swapPlayer(\'' + idStr + '\')">' +
-            '<div class="fm-tile-top">' +
-              '<span class="fm-tile-pos">' + esc(role) + '</span>' +
-              '<span class="fm-tile-ovr' + (fit.warn ? ' warn-txt' : '') + '">' + (p ? esc(fit.val) : '-') + '</span>' +
+          '<div class="' + cls + '" onclick="selectOrSwap(\'lineup\',' + slot + ',\'' + idStr + '\')">' +
+            '<div class="fm-u-top">' +
+              '<span class="fm-u-pos">' + esc(role) + '</span>' +
+              '<span class="fm-u-ovr' + (fit.warn ? ' warn-txt' : '') + '">' + (p ? esc(fit.val) : '-') + '</span>' +
             '</div>' +
-            '<div class="fm-tile-name">' + (p ? esc(lastOrShortName(p.name)) : 'Voľné') + '</div>' +
-            '<div class="fm-tile-bot' + (isSel || fit.warn ? ' warn-txt' : '') + '">' + botText + '</div>' +
+            '<div class="fm-u-name">' + (p ? esc(shortName(p.name)) : 'Voľné') + '</div>' +
+            '<div class="fm-u-sub' + (isSel || fit.warn ? ' warn-txt' : '') + '">' + subText + '</div>' +
           '</div>';
       }
       html += '</div>';
@@ -498,22 +754,34 @@
 
     pitch.innerHTML = html;
 
-    const bench = getClubSquad()
-      .filter(p => !lineup.some(id => String(id) === String(p.id)))
-      .sort((a, b) => (Number(b.ovr) || 0) - (Number(a.ovr) || 0));
+    const benchPlayers = [];
+    const reservePlayers = [];
+
+    order.forEach((pid, orderIdx) => {
+      const pl = state.players.find(x => String(x.id) === String(pid));
+      if (!pl) return;
+      if (orderIdx < 7) {
+        benchPlayers.push({ player: pl, index: orderIdx });
+      } else {
+        reservePlayers.push({ player: pl, index: orderIdx });
+      }
+    });
 
     benchEl.innerHTML =
-      bench.slice(0, 7).map(p => window.playerButton(p)).join('') ||
-      "<p class='muted'>Lavička je prázdna.</p>";
+      benchPlayers.length
+        ? benchPlayers.map(item => renderSquadListRow(item.player, 'bench', item.index)).join('')
+        : "<p class='muted'>Striedačka je prázdna.</p>";
 
     resEl.innerHTML =
-      bench.slice(7).map(p => window.playerButton(p)).join('') ||
-      "<p class='muted'>Žiadni ďalší hráči.</p>";
+      reservePlayers.length
+        ? reservePlayers.map(item => renderSquadListRow(item.player, 'reserves', item.index)).join('')
+        : "<p class='muted'>Rezervný tím je prázdny.</p>";
   };
 
   const prevSquad = window.renderSquad;
   if (typeof prevSquad === 'function') {
     window.renderSquad = function () {
+      enhanceStartMenu();
       getClubSquad().forEach(p => { p.price = window.estimateValue(p); });
       prevSquad();
     };
@@ -522,10 +790,17 @@
   const prevMarket = window.renderMarket;
   if (typeof prevMarket === 'function') {
     window.renderMarket = function () {
+      enhanceStartMenu();
       if (typeof state !== 'undefined' && state && Array.isArray(state.players)) {
         state.players.forEach(p => { p.price = window.estimateValue(p); });
       }
       prevMarket();
     };
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', enhanceStartMenu);
+  } else {
+    enhanceStartMenu();
   }
 })();
