@@ -1,8 +1,7 @@
-/* FOOTBALL MANAGER 2026/27 – UPDATE 2 (upgrade2.js)
-   - Alternatívne pozície hráčov
-   - Potenciál (podľa veku a ratingu) v súpiske
-   - Asistencie a priemerné hodnotenie za zápas
-   - Správa hráčov (prestupová listina / hosťovanie) + Správy (ponuky: odsúhlasiť / neodsúhlasiť)
+/* FOOTBALL MANAGER 2026/27 – UPDATE 2 (upgrade2.js) – OPRAVA CHÝB
+   - Tlačidlo "Späť" a bezpečné vrátenie do hry bez zaseknutia
+   - Synchronizácia so skutočným rozpočtom hry a HUD
+   - Správne rozpoznávanie alternatívnych pozícií (žiadny falošný výkričník)
 */
 (function () {
   'use strict';
@@ -16,33 +15,90 @@
   function normPos(pos) {
     const k = String(pos || '').trim().toUpperCase().replace(/[_-]+/g, ' ');
     const map = {
-      'GOALKEEPER': 'GK', 'GK': 'GK',
-      'CB': 'CB', 'LCB': 'CB', 'RCB': 'CB',
-      'LB': 'LB', 'LWB': 'LB',
-      'RB': 'RB', 'RWB': 'RB',
-      'CDM': 'CDM', 'CM': 'CM', 'CAM': 'CAM',
-      'LM': 'LM', 'LW': 'LW',
-      'RM': 'RM', 'RW': 'RW',
-      'ST': 'ST', 'CF': 'ST'
+      'GOALKEEPER': 'GK', 'GK': 'GK', 'BRANKÁR': 'GK', 'BRANKAR': 'GK',
+      'CB': 'CB', 'LCB': 'CB', 'RCB': 'CB', 'CENTRE BACK': 'CB', 'CENTER BACK': 'CB', 'STOPER': 'CB', 'STOPÉR': 'CB',
+      'LB': 'LB', 'LWB': 'LB', 'LEFT BACK': 'LB', 'ĽAVÝ OBRANCA': 'LB', 'LAVY OBRANCA': 'LB',
+      'RB': 'RB', 'RWB': 'RB', 'RIGHT BACK': 'RB', 'PRAVÝ OBRANCA': 'RB', 'PRAVY OBRANCA': 'RB',
+      'CDM': 'CDM', 'DEFENSIVE MIDFIELDER': 'CDM', 'DEFENZÍVNY ZÁLOŽNÍK': 'CDM',
+      'CM': 'CM', 'CENTRAL MIDFIELDER': 'CM', 'STREDNÝ ZÁLOŽNÍK': 'CM', 'STREDNY ZALOZNY': 'CM', 'ZÁLOŽNÍK': 'CM', 'ZALOZNY': 'CM',
+      'CAM': 'CAM', 'ATTACKING MIDFIELDER': 'CAM', 'OFENZÍVNY ZÁLOŽNÍK': 'CAM',
+      'LM': 'LM', 'LEFT MIDFIELDER': 'LM', 'ĽAVÁ ZÁLOHA': 'LM', 'LAVA ZALOHA': 'LM',
+      'RM': 'RM', 'RIGHT MIDFIELDER': 'RM', 'PRAVÁ ZÁLOHA': 'RM', 'PRAVA ZALOHA': 'RM',
+      'LW': 'LW', 'LEFT WINGER': 'LW', 'ĽAVÉ KRÍDLO': 'LW', 'LAVE KRIDLO': 'LW', 'ĽAVÝ KRÍDELNÍK': 'LW',
+      'RW': 'RW', 'RIGHT WINGER': 'RW', 'PRAVÉ KRÍDLO': 'RW', 'PRAVE KRIDLO': 'RW', 'PRAVÝ KRÍDELNÍK': 'RW',
+      'ST': 'ST', 'CF': 'ST', 'FW': 'ST', 'STRIKER': 'ST', 'FORWARD': 'ST', 'ÚTOČNÍK': 'ST', 'UTOCNIK': 'ST', 'HROT': 'ST'
     };
     return map[k] || k;
   }
 
-  // Realistické alternatívne pozície podľa hlavnej pozície hráča
+  function posGroup(pos) {
+    const p = normPos(pos);
+    if (p === 'GK') return 'GK';
+    if (['CB', 'LB', 'RB'].includes(p)) return 'DEF';
+    if (['CDM', 'CM', 'CAM', 'LM', 'RM'].includes(p)) return 'MID';
+    if (['LW', 'RW', 'ST'].includes(p)) return 'ATT';
+    return 'OTHER';
+  }
+
   const ALT_POS_MAP = {
     'GK': [],
     'CB': ['CDM', 'LB', 'RB'],
-    'LB': ['LWB', 'LM', 'CB'],
-    'RB': ['RWB', 'RM', 'CB'],
+    'LB': ['LM', 'LW', 'CB'],
+    'RB': ['RM', 'RW', 'CB'],
     'CDM': ['CM', 'CB'],
     'CM': ['CDM', 'CAM', 'LM', 'RM'],
     'CAM': ['CM', 'LW', 'RW', 'ST'],
     'LM': ['LW', 'CM', 'LB'],
     'RM': ['RW', 'CM', 'RB'],
-    'LW': ['LM', 'RW', 'CAM', 'ST'],
-    'RW': ['RM', 'LW', 'CAM', 'ST'],
-    'ST': ['CAM', 'LW', 'RW']
+    'LW': ['ST', 'RW', 'CAM', 'LM'],
+    'RW': ['ST', 'LW', 'CAM', 'RM'],
+    'ST': ['LW', 'RW', 'CAM']
   };
+
+  function getRealBudget() {
+    if (typeof state === 'undefined' || !state) return 0;
+    const keys = ['budget', 'money', 'transferBudget', 'clubBudget', 'balance', 'funds'];
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      if (state[k] !== undefined && state[k] !== null && Number.isFinite(Number(state[k]))) {
+        return Number(state[k]);
+      }
+    }
+    return 0;
+  }
+
+  function setRealBudget(newVal) {
+    if (typeof state === 'undefined' || !state) return;
+    const val = Math.max(0, Number(newVal) || 0);
+    const keys = ['budget', 'money', 'transferBudget', 'clubBudget', 'balance', 'funds'];
+    let updatedAny = false;
+    keys.forEach(k => {
+      if (state[k] !== undefined && state[k] !== null && Number.isFinite(Number(state[k]))) {
+        state[k] = val;
+        updatedAny = true;
+      }
+    });
+    if (!updatedAny) {
+      state.budget = val;
+    }
+
+    const hudBudget = document.getElementById('hud-budget');
+    if (hudBudget) {
+      hudBudget.textContent = typeof window.money === 'function' ? window.money(val) : formatMoney(val);
+    }
+  }
+
+  function formatMoney(val) {
+    const n = Number(val) || 0;
+    if (typeof window.money === 'function') {
+      try {
+        return window.money(n);
+      } catch (e) {}
+    }
+    if (Math.abs(n) >= 1000000) return (n / 1000000).toFixed(1) + 'M €';
+    if (Math.abs(n) >= 1000) return Math.round(n / 1000) + 'k €';
+    return n + ' €';
+  }
 
   function ensurePlayerExtras(p) {
     if (!p || typeof p !== 'object') return p;
@@ -55,12 +111,11 @@
       .filter(x => x && x !== main);
 
     const suggested = (ALT_POS_MAP[main] || []).filter(x => x !== main);
-    // Ak hráč zatiaľ nemá alternatívy, priradíme mu realistické pozície podľa pozície a deterministicky podľa ID
     if (!existingAlt.length && suggested.length) {
       const seed = String(p.id || p.name || '0')
         .split('')
         .reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
-      const count = suggested.length >= 2 ? (seed % 2) + 1 : 1;
+      const count = Math.min(suggested.length, (seed % 2) + 2);
       const picked = [];
       for (let i = 0; i < count; i++) {
         picked.push(suggested[(seed + i) % suggested.length]);
@@ -86,7 +141,7 @@
       const seed = String(p.id || p.name || '0')
         .split('')
         .reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
-      const jitter = (seed % 3) - 1; // -1, 0, +1
+      const jitter = (seed % 3) - 1;
       pot = Math.min(99, Math.max(ovr, ovr + gain + jitter));
     }
     p.potential = Math.round(pot);
@@ -99,7 +154,7 @@
       p.avgRating = p.apps > 0 ? Number((p.ratingSum / p.apps).toFixed(2)) : 6.7;
     }
 
-    if (!p.transferStatus) p.transferStatus = 'none'; // 'none' | 'listed' | 'loan'
+    if (!p.transferStatus) p.transferStatus = 'none';
     return p;
   }
 
@@ -111,19 +166,78 @@
     if (!Array.isArray(state.inboxOffers)) {
       state.inboxOffers = [];
     }
-    if (!Number.isFinite(Number(state.budget))) {
-      state.budget = 25000000;
-    }
     if (!Number.isFinite(Number(state.lastOfferRound))) {
       state.lastOfferRound = -1;
     }
   }
 
-  function formatMoney(val) {
-    const n = Number(val) || 0;
-    if (Math.abs(n) >= 1000000) return (n / 1000000).toFixed(1) + 'M €';
-    if (Math.abs(n) >= 1000) return Math.round(n / 1000) + 'k €';
-    return n + ' €';
+  function getAllowedPositions(player) {
+    if (!player) return [];
+    ensurePlayerExtras(player);
+    const list = [player.pos]
+      .concat(String(player.alt || '').split(/[,;/|]+/))
+      .map(normPos)
+      .filter(Boolean);
+    return Array.from(new Set(list));
+  }
+
+  function calcPositionFit(player, role) {
+    if (!player) return { val: '—', warn: false };
+    const target = normPos(role);
+    const allowed = getAllowedPositions(player);
+
+    // Ak má hráč pozíciu v hlavných alebo alternatívnych pozíciách, hrá bez výkričníka a s plným OVR
+    if (allowed.includes(target)) {
+      return { val: Number(player.ovr) || 65, warn: false };
+    }
+
+    const g1 = posGroup(player.pos);
+    const g2 = posGroup(target);
+    let pen = 12;
+    if (g1 === g2 && g1 !== 'OTHER') pen = 4;
+    else if ((g1 === 'DEF' && g2 === 'MID') || (g1 === 'MID' && g2 === 'DEF')) pen = 8;
+    else if ((g1 === 'MID' && g2 === 'ATT') || (g1 === 'ATT' && g2 === 'MID')) pen = 7;
+    if (g1 === 'GK' || g2 === 'GK') pen = 25;
+
+    return { val: Math.max(1, (Number(player.ovr) || 50) - pen), warn: true };
+  }
+
+  function fixPitchWarnings() {
+    if (typeof state === 'undefined' || !state || !Array.isArray(state.players)) return;
+    const pitch = document.getElementById('pitch-players');
+    if (!pitch) return;
+
+    const roles = (typeof FORMATIONS !== 'undefined' && FORMATIONS && (FORMATIONS[state.formation] || FORMATIONS['4-3-3'])) || [];
+    const lineup = Array.isArray(state.lineup) ? state.lineup : [];
+
+    // Opravíme karty v našom vlastnom layoute (.u-card / .fm-uniform-card) aj v pôvodnom layoute (.slot)
+    const cards = pitch.querySelectorAll('.u-card, .fm-uniform-card, .slot');
+    cards.forEach((card, idx) => {
+      const pid = lineup[idx];
+      const p = state.players.find(x => String(x.id) === String(pid));
+      if (!p) return;
+
+      const posBadge = card.querySelector('.u-pos, .fm-u-pos');
+      const role = roles[idx] || (posBadge ? posBadge.textContent : p.pos);
+      const fit = calcPositionFit(p, role);
+
+      if (!fit.warn) {
+        card.classList.remove('warn');
+        card.style.borderColor = '';
+        card.querySelectorAll('.warn, .warn-txt').forEach(el => {
+          el.classList.remove('warn', 'warn-txt');
+          el.style.color = '';
+        });
+
+        const ovrEl = card.querySelector('.u-ovr, .fm-u-ovr');
+        if (ovrEl) ovrEl.textContent = String(fit.val);
+
+        const subEl = card.querySelector('.u-sub, .fm-u-sub');
+        if (subEl && /^!/.test((subEl.textContent || '').trim())) {
+          subEl.textContent = p.age ? p.age + ' r.' : (p.alt || p.pos);
+        }
+      }
+    });
   }
 
   function getMyPlayers() {
@@ -132,7 +246,6 @@
     return state.players.filter(p => p.club === state.club);
   }
 
-  // Generovanie ponúk na hráčov na prestupovej listine alebo hosťovaní
   function generateOffersIfNeeded() {
     ensureStateExtras();
     if (typeof state === 'undefined' || !state) return;
@@ -172,7 +285,7 @@
         status: 'pending'
       });
     } else {
-      const mult = 0.85 + Math.random() * 0.35; // 85% až 120% odhadu
+      const mult = 0.85 + Math.random() * 0.35;
       const offerSum = Math.max(200000, Math.round((basePrice * mult) / 100000) * 100000);
       state.inboxOffers.unshift({
         id: 'off_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
@@ -210,7 +323,8 @@
 
     if (accept) {
       offer.status = 'accepted';
-      state.budget = (Number(state.budget) || 0) + (Number(offer.amount) || 0);
+      const currentBudget = getRealBudget();
+      setRealBudget(currentBudget + (Number(offer.amount) || 0));
 
       if (offer.type === 'transfer') {
         if (player) {
@@ -219,6 +333,9 @@
         }
         if (Array.isArray(state.lineup)) {
           state.lineup = state.lineup.filter(id => String(id) !== String(offer.playerId));
+        }
+        if (Array.isArray(state.squadOrder)) {
+          state.squadOrder = state.squadOrder.filter(id => String(id) !== String(offer.playerId));
         }
       } else if (offer.type === 'loan') {
         if (player) {
@@ -229,6 +346,10 @@
           state.lineup = state.lineup.filter(id => String(id) !== String(offer.playerId));
         }
       }
+
+      if (typeof window.renderAll === 'function') {
+        try { window.renderAll(); } catch (e) {}
+      }
     } else {
       offer.status = 'rejected';
     }
@@ -236,19 +357,51 @@
     renderUpdate2Views();
   };
 
-  let activeExtraTab = null; // 'sale' | 'inbox' | null
+  let activeExtraTab = null;
+
+  function setGameSectionsHidden(hide) {
+    const panel = document.getElementById('u2-panel');
+    const navBar = document.getElementById('u2-nav-bar');
+
+    document.querySelectorAll('[id^="tab-"], .tab-content, section[data-tab], main > div, main > section').forEach(el => {
+      if (el === panel || el === navBar || el.contains(panel) || el.contains(navBar)) return;
+      if (hide) {
+        if (el.dataset.u2SavedDisplay === undefined) {
+          el.dataset.u2SavedDisplay = el.style.display || '';
+        }
+        el.style.display = 'none';
+      } else if (el.dataset.u2SavedDisplay !== undefined) {
+        el.style.display = el.dataset.u2SavedDisplay;
+        delete el.dataset.u2SavedDisplay;
+      }
+    });
+  }
+
+  window.closeUpdate2Tab = function () {
+    activeExtraTab = null;
+    const panel = document.getElementById('u2-panel');
+    if (panel) panel.style.display = 'none';
+    setGameSectionsHidden(false);
+    document.querySelectorAll('.u2-nav-btn').forEach(b => b.classList.remove('active-tab'));
+    if (typeof window.renderAll === 'function') {
+      try { window.renderAll(); } catch (e) {}
+    }
+  };
 
   window.openUpdate2Tab = function (tabName) {
     ensureStateExtras();
     generateOffersIfNeeded();
-    activeExtraTab = tabName;
 
-    // Skryjeme bežné sekcie a ukážeme náš panel
-    document.querySelectorAll('[id^="tab-"], .tab-content, section[data-tab]').forEach(el => {
-      if (el.id !== 'u2-panel') {
-        el.dataset.u2PrevDisplay = el.style.display;
-        el.style.display = 'none';
-      }
+    if (activeExtraTab === tabName) {
+      window.closeUpdate2Tab();
+      return;
+    }
+
+    activeExtraTab = tabName;
+    setGameSectionsHidden(true);
+
+    document.querySelectorAll('.u2-nav-btn').forEach(b => {
+      b.classList.toggle('active-tab', b.dataset.u2Tab === tabName);
     });
 
     const panel = document.getElementById('u2-panel');
@@ -258,32 +411,28 @@
     renderUpdate2Views();
   };
 
-  function closeExtraTabIfNeeded() {
-    if (!activeExtraTab) return;
-    activeExtraTab = null;
-    const panel = document.getElementById('u2-panel');
-    if (panel) panel.style.display = 'none';
-    document.querySelectorAll('[id^="tab-"], .tab-content, section[data-tab]').forEach(el => {
-      if (el.id !== 'u2-panel' && el.dataset.u2PrevDisplay !== undefined) {
-        el.style.display = el.dataset.u2PrevDisplay;
-      }
-    });
-  }
-
   function renderUpdate2Views() {
     ensureStateExtras();
     const panel = document.getElementById('u2-panel');
     if (!panel || !activeExtraTab) return;
 
+    const budgetNow = getRealBudget();
+
+    const backBar =
+      '<div class="u2-back-row">' +
+        '<button type="button" class="u2-back-btn" onclick="closeUpdate2Tab()">← Späť do hry</button>' +
+        '<span class="u2-badge">Rozpočet: ' + esc(formatMoney(budgetNow)) + '</span>' +
+      '</div>';
+
     if (activeExtraTab === 'sale') {
       const mine = getMyPlayers().sort((a, b) => (Number(b.ovr) || 0) - (Number(a.ovr) || 0));
       panel.innerHTML =
         '<div class="u2-card">' +
+          backBar +
           '<div class="u2-head">' +
             '<h3>🏷️ Predaj, listina a hosťovanie</h3>' +
-            '<span class="u2-badge">Rozpočet: ' + esc(formatMoney(state.budget)) + '</span>' +
           '</div>' +
-          '<p class="u2-note">Nastav hráčovi prestupovú listinu alebo hosťovanie. Ponuky budú chodiť v sekcii Správy.</p>' +
+          '<p class="u2-note">Označ hráča na prestup alebo hosťovanie. Ponuky nájdeš v sekcii Správy.</p>' +
           mine.map(p => {
             const st = p.transferStatus || 'none';
             const stLabel =
@@ -314,13 +463,13 @@
       const offers = state.inboxOffers || [];
       panel.innerHTML =
         '<div class="u2-card">' +
+          backBar +
           '<div class="u2-head">' +
             '<h3>✉️ Správy a ponuky (' + offers.filter(o => o.status === 'pending').length + ' nové)</h3>' +
-            '<span class="u2-badge">Rozpočet: ' + esc(formatMoney(state.budget)) + '</span>' +
           '</div>' +
           (offers.length
             ? offers.map(o => {
-                const kindText = o.type === 'loan' ? 'Ponuka na hosťovanie (poplatok)' : 'Ponuka na prestup';
+                const kindText = o.type === 'loan' ? 'Ponuka na hosťovanie' : 'Ponuka na prestup';
                 const statusBadge =
                   o.status === 'accepted' ? '<span class="u2-ok">Odsúhlasené</span>' :
                   o.status === 'rejected' ? '<span class="u2-no">Neodsúhlasené</span>' :
@@ -357,8 +506,8 @@
     bar.id = 'u2-nav-bar';
     bar.className = 'u2-nav-bar';
     bar.innerHTML =
-      '<button type="button" class="u2-nav-btn" onclick="openUpdate2Tab(\'sale\')">🏷️ Predaj / Hosťovanie</button>' +
-      '<button type="button" class="u2-nav-btn" onclick="openUpdate2Tab(\'inbox\')">✉️ Správy</button>';
+      '<button type="button" class="u2-nav-btn" data-u2-tab="sale" onclick="openUpdate2Tab(\'sale\')">🏷️ Predaj / Hosťovanie</button>' +
+      '<button type="button" class="u2-nav-btn" data-u2-tab="inbox" onclick="openUpdate2Tab(\'inbox\')">✉️ Správy</button>';
 
     navAnchor.parentNode.insertBefore(bar, navAnchor.nextSibling);
 
@@ -367,17 +516,15 @@
     panel.style.display = 'none';
     bar.parentNode.insertBefore(panel, bar.nextSibling);
 
-    // Pri kliknutí na iné navigačné tlačidlo zavrieme náš panel
     document.addEventListener('click', ev => {
       const btn = ev.target.closest('button, a, [role="tab"]');
-      if (!btn) return;
+      if (!btn || !activeExtraTab) return;
       if (!btn.closest('#u2-nav-bar') && !btn.closest('#u2-panel')) {
-        closeExtraTabIfNeeded();
+        window.closeUpdate2Tab();
       }
     });
   }
 
-  // Rozšírenie súpisky o POT, alternatívne pozície, asistencie a priemerné hodnotenie zápasu
   function enhanceSquadTable() {
     ensureStateExtras();
     const squadRoot = document.getElementById('tab-squad') || document.getElementById('squad');
@@ -423,6 +570,29 @@
       border: 1px solid #3c5175;
       background: #1a263a;
       color: #f2f6fc;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .u2-nav-btn.active-tab {
+      background: #226948;
+      border-color: #49d694;
+    }
+    .u2-back-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 10px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    .u2-back-btn {
+      padding: 6px 11px;
+      border-radius: 8px;
+      border: 1px solid #5371a3;
+      background: #243654;
+      color: #ffffff;
       font-size: 12px;
       font-weight: 700;
       cursor: pointer;
@@ -539,13 +709,22 @@
   `;
   document.head.appendChild(style);
 
-  // Napojenie na existujúce funkcie hry
   const prevConvert = window.convertPlayers;
   if (typeof prevConvert === 'function') {
     window.convertPlayers = function (rows) {
       const players = prevConvert(rows);
       if (Array.isArray(players)) players.forEach(ensurePlayerExtras);
       return players;
+    };
+  }
+
+  const prevRenderTeam = window.renderTeam;
+  if (typeof prevRenderTeam === 'function') {
+    window.renderTeam = function (...args) {
+      ensureStateExtras();
+      const res = prevRenderTeam.apply(this, args);
+      fixPitchWarnings();
+      return res;
     };
   }
 
@@ -564,7 +743,6 @@
     window[fnName] = function (...args) {
       ensureStateExtras();
       const res = prevSimMatch.apply(this, args);
-      // Po zápase pripočítame asistencie a priemerné hodnotenie k aktívnym hráčom v zostave
       const lineupIds = Array.isArray(state.lineup) ? state.lineup.map(String) : [];
       lineupIds.forEach(pid => {
         const pl = state.players.find(x => String(x.id) === pid);
@@ -586,6 +764,7 @@
     injectNavButtons();
     ensureStateExtras();
     enhanceSquadTable();
+    fixPitchWarnings();
   }
 
   if (document.readyState === 'loading') {
