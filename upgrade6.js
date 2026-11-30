@@ -1326,12 +1326,13 @@
         return '<td>' + esc(money(c.wage)) + '</td><td class="' + (c.end <= C.season() ? 'u6-red' : '') + '">' + esc(C.seasonLabel(c.end)) + '</td><td>' + esc(money(p.price)) + '</td>';
       };
     } else {
-      head = ['Hráč', 'Poz', 'Vek', 'OVR', 'POT', 'Z', 'G', 'A', 'Ø', 'Forma'];
+      head = ['Hráč', 'Poz', 'Vek', 'OVR', 'POT', 'Z', 'Min', 'G', 'A', 'Ø', 'Posl. 5', 'Forma', 'Hodnota', 'Zmena'];
       rowFn = function (p) {
         const fl = formLabel(p);
         const avg = seasonAvg(p);
-        return '<td>' + esc(p.potential || '—') + '</td><td>' + num(p.apps) + '</td><td>' + num(p.goals) + '</td><td>' + num(p.assists) + '</td><td>' +
-          (avg ? avg.toFixed(2) : '—') + '</td><td><span class="u6-form ' + fl[1] + '">' + fl[0] + '</span></td>';
+        const f8 = window.FM8 && window.FM8.squadExtra ? window.FM8.squadExtra(p) : { min: num(p.apps) * 85, last5: '', val: money(p.price), chg: '' };
+        return '<td>' + esc(p.potential || '—') + '</td><td>' + num(p.apps) + '</td><td>' + f8.min + '</td><td>' + num(p.goals) + '</td><td>' + num(p.assists) + '</td><td>' +
+          (avg ? avg.toFixed(2) : '—') + '</td><td>' + f8.last5 + '</td><td><span class="u6-form ' + fl[1] + '">' + fl[0] + '</span></td><td>' + f8.val + '</td><td>' + f8.chg + '</td>';
       };
     }
     html += '<div class="u6-scroll"><table class="u6-table"><thead><tr>' + head.map(function (h) { return '<th>' + h + '</th>'; }).join('') + '</tr></thead><tbody>' +
@@ -1416,6 +1417,7 @@
     html += '<div class="u6-sec"><div class="u6-h">Atribúty</div>' + attrs.map(function (a) { return bar(a.name, a.v, 99, a.v >= 80 ? 'ok' : a.v >= 60 ? 'mid' : 'bad'); }).join('') + '</div>';
 
     // hodnota a zmluva
+    html += (window.FM8 && window.FM8.valueChart ? window.FM8.valueChart(id) : '') + (window.FM8 && window.FM8.agentHtml ? window.FM8.agentHtml(p) : '');
     html += '<div class="u6-sec"><div class="u6-h">Hodnota a zmluva</div><div class="u6-grid">' +
       '<div><b>' + esc(money(val)) + '</b><small>Trhová hodnota</small></div>' +
       (mine ? '<div><b>' + esc(money(contract.wage)) + '</b><small>Plat / rok</small></div><div><b>' + esc(C.seasonLabel(contract.end)) + '</b><small>Zmluva do</small></div>'
@@ -1672,9 +1674,11 @@
     if (!renew) wmul *= 1 + clamp(theirs - mine, -0.1, 0.1) * 1.2;
     const age = num(p.age);
     if (age && age <= 21) wmul *= 1.1;
+    const ag8 = window.FM8 && window.FM8.agent ? window.FM8.agent(p) : null;
+    if (ag8) wmul *= ag8.wage;
     if (renew) { wmul *= age && age <= 24 ? 1.15 : 1.05; if (morale(p.id) < 45) wmul *= 1.15; }
     const wage = r5(base * wmul);
-    const bonus = renew ? r5(wage * 0.2) : free ? r5(wage * 0.5) : r5(wage * 0.25);
+    const bonus = r5((renew ? wage * 0.2 : free ? wage * 0.5 : wage * 0.25) * (ag8 ? ag8.fee : 1));
     const years = age <= 23 ? 4 : age <= 29 ? 3 : age <= 32 ? 2 : 1;
     let refuse = '';
     if (renew) {
@@ -2100,11 +2104,12 @@
 
   // ---------- PRESTUPOVÝ TRH ----------
 
-  const MK = { pos: 'ALL', mode: 'all', priceMax: 0, sort: 'ovr' };
+  const MK = { pos: 'ALL', mode: 'all', priceMax: 0, priceMin: 0, sort: 'ovr', dir: -1, ovrMin: 0, ovrMax: 99, ageMin: 0, ageMax: 99, exact: '', alt: 0 };
 
   function inShortlist(id) { return S.scout.shortlist.indexOf(String(id)) >= 0; }
 
   window.u6MkSet = function (k, v) { MK[k] = v; window.renderMarket(); };
+  window.u6MkReset = function () { Object.assign(MK, { pos: 'ALL', mode: 'all', priceMax: 0, priceMin: 0, sort: 'ovr', dir: -1, ovrMin: 0, ovrMax: 99, ageMin: 0, ageMax: 99, exact: '', alt: 0 }); const a = document.getElementById('filter-league'), c = document.getElementById('filter-club'); if (a) a.value = ''; if (c) c.value = ''; window.renderMarket(); };
 
   window.u6Watch = function (id) {
     const i = S.scout.shortlist.indexOf(String(id));
@@ -2146,13 +2151,29 @@
       if (MK.mode === 'watch' && !inShortlist(p.id)) return false;
       if (MK.mode === 'young' && !(num(p.age) && num(p.age) <= 21)) return false;
       if (MK.priceMax && num(p.price) > MK.priceMax) return false;
+      if (MK.priceMin && num(p.price) < MK.priceMin) return false;
+      if (num(p.ovr) < MK.ovrMin || num(p.ovr) > MK.ovrMax) return false;
+      if (MK.ageMin && num(p.age) < MK.ageMin) return false;
+      if (MK.ageMax < 99 && num(p.age) > MK.ageMax) return false;
+      if (MK.exact) {
+        const ps = [np(p.pos)];
+        if (MK.alt) String(p.alt || '').split(/[ ,\/]+/).filter(Boolean).forEach(function (a) { ps.push(np(a)); });
+        if (ps.indexOf(MK.exact) < 0) return false;
+      }
       return true;
     });
     list.sort(function (a, b) {
-      if (MK.sort === 'price') return num(a.price) - num(b.price);
-      if (MK.sort === 'age') return num(a.age) - num(b.age);
-      if (MK.sort === 'pot') return num(b.potential) - num(a.potential);
-      return num(b.ovr) - num(a.ovr);
+      const key = function (p) {
+        if (MK.sort === 'price') return num(p.price);
+        if (MK.sort === 'age') return num(p.age);
+        if (MK.sort === 'pot') return num(p.potential);
+        if (MK.sort === 'form') return num(p.form);
+        if (MK.sort === 'avg') return num(p.apps) > 0 ? num(p.ratingSum) / num(p.apps) : 0;
+        return num(p.ovr);
+      };
+      const d = key(a) - key(b);
+      if (d === 0) return num(b.ovr) - num(a.ovr);
+      return d * (MK.dir < 0 ? -1 : 1);
     });
     const total = list.length;
     list = list.slice(0, 80);
@@ -2163,26 +2184,48 @@
       '<div class="u6-chips">' + [['ALL', 'Všetky posty'], ['GK', 'GK'], ['DEF', 'Obrana'], ['MID', 'Stred'], ['ATT', 'Útok']].map(function (b) {
         return '<button type="button" class="u6-chip' + (MK.pos === b[0] ? ' on' : '') + '" onclick="u6MkSet(\'pos\',\'' + b[0] + '\')">' + b[1] + '</button>';
       }).join('') + '</div>' +
-      '<div class="u6-bar two"><select onchange="u6MkSet(\'priceMax\',Number(this.value))">' +
-        [[0, 'Akákoľvek cena'], [2000000, 'do 2 mil. €'], [10000000, 'do 10 mil. €'], [30000000, 'do 30 mil. €'], [80000000, 'do 80 mil. €']].map(function (o) {
-          return '<option value="' + o[0] + '"' + (MK.priceMax === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
-        }).join('') + '</select>' +
-        '<select onchange="u6MkSet(\'sort\',this.value)">' + [['ovr', 'Zoradiť: OVR'], ['pot', 'Zoradiť: Potenciál'], ['price', 'Zoradiť: Cena'], ['age', 'Zoradiť: Vek']].map(function (o) {
+      '<div class="u6-mkf">' +
+        '<label>OVR od–do<span><input type="number" min="0" max="99" value="' + MK.ovrMin + '" onchange="u6MkSet(\'ovrMin\',Number(this.value)||0)"><input type="number" min="0" max="99" value="' + MK.ovrMax + '" onchange="u6MkSet(\'ovrMax\',Number(this.value)||99)"></span></label>' +
+        '<label>Vek od–do<span><input type="number" min="0" max="99" value="' + MK.ageMin + '" onchange="u6MkSet(\'ageMin\',Number(this.value)||0)"><input type="number" min="0" max="99" value="' + MK.ageMax + '" onchange="u6MkSet(\'ageMax\',Number(this.value)||99)"></span></label>' +
+        '<label>Cena od–do (mil. €)<span><input type="number" min="0" value="' + (MK.priceMin ? MK.priceMin / 1e6 : 0) + '" onchange="u6MkSet(\'priceMin\',Math.max(0,Number(this.value)||0)*1e6)"><input type="number" min="0" value="' + (MK.priceMax ? MK.priceMax / 1e6 : 0) + '" onchange="u6MkSet(\'priceMax\',Math.max(0,Number(this.value)||0)*1e6)"></span></label>' +
+        '<label>Presná pozícia<select onchange="u6MkSet(\'exact\',this.value)"><option value="">Všetky</option>' + ['GK', 'CB', 'LB', 'RB', 'LWB', 'RWB', 'CDM', 'CM', 'CAM', 'LM', 'RM', 'LW', 'RW', 'CF', 'ST'].map(function (x) { return '<option' + (MK.exact === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></label>' +
+        '<label class="chk"><input type="checkbox"' + (MK.alt ? ' checked' : '') + ' onchange="u6MkSet(\'alt\',this.checked?1:0)"> aj alternatívne pozície</label>' +
+      '</div>' +
+      '<div class="u6-bar two">' +
+        '<select onchange="u6MkSet(\'sort\',this.value)">' + [['ovr', 'Zoradiť: OVR'], ['pot', 'Zoradiť: Potenciál'], ['price', 'Zoradiť: Cena'], ['age', 'Zoradiť: Vek'], ['form', 'Zoradiť: Forma'], ['avg', 'Zoradiť: Hodnotenie']].map(function (o) {
           return '<option value="' + o[0] + '"' + (MK.sort === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
-        }).join('') + '</select></div>' +
+        }).join('') + '</select>' +
+        '<button type="button" class="u6-chip" onclick="u6MkSet(\'dir\',' + (-MK.dir) + ')">' + (MK.dir < 0 ? '↓ zostupne' : '↑ vzostupne') + '</button></div>' +
+      '<button type="button" class="u6-chip" onclick="u6MkReset()">Zrušiť filtre</button>' +
       '<div class="u6-dim">Nájdených: ' + total + (total > 80 ? ' (zobrazených 80)' : '') + ' • ťukni na hráča pre kartu. Kúpa prebieha rokovaním s klubom a potom s hráčom.</div>' +
-      '<div class="u6-scroll"><table class="u6-table"><thead><tr><th></th><th>Hráč</th><th>Klub</th><th>Poz</th><th>OVR</th><th>POT</th><th>Vek</th><th>Cena</th><th></th></tr></thead><tbody>' +
+      '<div class="u6-scroll"><table class="u6-table"><thead><tr><th></th><th>Hráč</th><th>Klub</th><th>Poz</th><th>OVR</th><th>POT</th><th>Vek</th><th>Forma</th><th>Cena</th><th></th></tr></thead><tbody>' +
       list.map(function (p) {
         const free = p.club === C.FREE;
         return '<tr onclick="u6OpenPlayer(\'' + esc(p.id) + '\')"><td onclick="event.stopPropagation();u6Watch(\'' + esc(p.id) + '\')" class="star">' + (inShortlist(p.id) ? '★' : '☆') + '</td>' +
           '<td class="nm">' + esc(p.name) + '</td><td>' + esc(p.club) + '</td><td><span class="u6-pos">' + esc(np(p.pos)) + '</span></td><td class="u6-ovrc">' + esc(p.ovr) + '</td>' +
-          '<td>' + esc(potText(p)) + '</td><td>' + (p.age || '—') + '</td><td>' + (free ? 'voľný' : esc(money(p.price))) + '</td>' +
+          '<td>' + esc(potText(p)) + '</td><td>' + (p.age || '—') + '</td><td>' + Math.round(num(p.form) || 75) + '</td><td>' + (free ? 'voľný' : esc(money(p.price))) + '</td>' +
           '<td onclick="event.stopPropagation()">' + (open ? '<button type="button" class="u6-mini" onclick="u6OpenNego(\'' + esc(p.id) + '\')">Rokovať</button>' : '<small>zatvorené</small>') + '</td></tr>';
       }).join('') + '</tbody></table></div>';
     box.innerHTML = html;
   };
 
   window.buyPlayer = function (id) { window.u6OpenNego(id); };
+
+  window.FM6 = {
+    academyLevel: function () { return S.academy.level; },
+    academyCount: function () { return youthList().length; },
+    admit: function (p) {
+      const s = st();
+      if (!s || !p || find(p.id) || youthList().length >= 14) return false;
+      p.club = ACAD_CLUB; p.league = ''; p.origClub = ACAD_CLUB; p.u6y = 1; p._h = 1;
+      p.u6b = [num(p.ovr), num(p.age), num(p.potential), p.name, p.pos, p.alt || ''];
+      p.price = typeof window.estimateValue === 'function' ? window.estimateValue(p) : 200000;
+      s.players.push(p);
+      S.created[pid(p)] = true;
+      S.academy.list.push(pid(p));
+      return true;
+    }
+  };
 
   // ---------- SKAUTING ----------
 
@@ -2497,6 +2540,8 @@
     return { hg: pois(lh), ag: pois(la) };
   }
 
+  function fm8on() { try { return !!(window.FM8 && window.FM8.on && window.FM8.on()); } catch (e) { return false; } }
+
   function euroSeeds() {
     return S.euro.comp ? S.euro.comp.seeds : [];
   }
@@ -2505,6 +2550,7 @@
     const E = S.euro;
     const season = C.season();
     if (E.built && E.season === season) return;
+    if (fm8on()) { E.built = true; E.season = season; E.comp = null; E.qualified = !!window.FM8.mineQualified(); return; }
     const lg = C.league();
     const map = clubsByLeague();
     const mine = me();
@@ -2633,6 +2679,7 @@
   }
 
   function euroDay() {
+    if (fm8on()) return '';
     const E = S.euro;
     if (!E.built || E.season !== C.season() || !E.comp || E.idx >= E.comp.total) return '';
     const ri = C.roundIdx();
@@ -2643,6 +2690,7 @@
   }
 
   function euroFinishSilently() {
+    if (fm8on()) return;
     const E = S.euro;
     if (!E.built || E.season !== C.season() || !E.comp) return;
     let guard = 0;
@@ -2650,6 +2698,7 @@
   }
 
   function euroResultText() {
+    if (fm8on()) return window.FM8.mineText();
     const E = S.euro;
     if (!E.comp || !E.qualified) return '';
     const mine = me();
@@ -2688,8 +2737,8 @@
     const E = S.euro;
     switch (k) {
       case 'cup_win': return { ok: !!cup && cup.winner === mine, txt: cup ? (cup.winner === mine ? 'Vyhrané' : cup.out ? 'Vypadol' : 'Prebieha') : '—' };
-      case 'euro_qf': return { ok: !!E.comp && euroReached(2), txt: E.comp ? (E.comp.out ? 'Vypadol (' + (E.comp.exitRound >= 0 ? EURO_ROUNDS[E.comp.exitRound] : '—') + ')' : 'Prebieha') : '—' };
-      case 'euro_win': return { ok: !!E.comp && E.comp.winner === mine, txt: E.comp ? (E.comp.out ? 'Vypadol' : 'Prebieha') : '—' };
+      case 'euro_qf': if (fm8on()) return window.FM8.reached('qf'); return { ok: !!E.comp && euroReached(2), txt: E.comp ? (E.comp.out ? 'Vypadol (' + (E.comp.exitRound >= 0 ? EURO_ROUNDS[E.comp.exitRound] : '—') + ')' : 'Prebieha') : '—' };
+      case 'euro_win': if (fm8on()) return window.FM8.reached('win'); return { ok: !!E.comp && E.comp.winner === mine, txt: E.comp ? (E.comp.out ? 'Vypadol' : 'Prebieha') : '—' };
       case 'youth': return { ok: num(S.obj.promoted) >= 2, txt: num(S.obj.promoted) + ' / 2 povýšení' };
       case 'finance': return { ok: C.budget() >= num(S.obj.startBudget), txt: money(C.budget()) + ' / ' + money(S.obj.startBudget) };
       case 'unbeaten': return { ok: num(S.obj.bestStreak) >= 8, txt: 'najlepšia séria ' + num(S.obj.bestStreak) + ' / 8' };
@@ -3018,6 +3067,7 @@
   }
 
   function panelEuro() {
+    if (fm8on()) return window.FM8.panelHtml();
     const E = S.euro;
     if (!E.built || E.season !== C.season()) {
       try { buildEuro(); } catch (e) { console.error(e); }
@@ -3466,6 +3516,7 @@
       #tab-training.u6-has > select, #tab-training.u6-has > button, #tab-training.u6-has > #training-result,
       #tab-market.u6-has > .table-wrap, #tab-market.u6-has > .notice, #tab-market.u6-has > .u5-market-info { display:none !important; }
       .u6-dim{color:#8b9bb3;font-size:12px;margin:4px 0;} .u6-ok{color:#4ee08a;} .u6-red{color:#ff8a80;}
+      .u6-mkf{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:6px 0;} .u6-mkf label{font-size:11px;color:#a5b1c5;display:flex;flex-direction:column;gap:3px;} .u6-mkf label span{display:flex;gap:4px;} .u6-mkf input[type=number]{width:100%;min-width:0;margin:0;padding:6px;} .u6-mkf select{margin:0;padding:6px;} .u6-mkf label.chk{flex-direction:row;align-items:center;}
       .u6-bar{display:flex;gap:6px;margin:6px 0;} .u6-bar input,.u6-bar select{margin:0;} .u6-bar.two>*{flex:1;}
       .u6-chips{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0;}
       button.u6-chip{width:auto;margin:0;padding:6px 10px;font-size:12px;background:#26344a;color:#e6edf3;border:1px solid #35435a;border-radius:16px;font-weight:600;}
