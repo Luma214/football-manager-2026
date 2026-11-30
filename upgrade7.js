@@ -84,7 +84,8 @@
 
   const LG = { 'Premier League': 1, 'La Liga': 0.85, 'Serie A': 0.75, 'Bundesliga': 0.8, 'Ligue 1': 0.6 };
   function lgMul(league) { return LG[league] || 0.6; }
-  function lgScale() { return 0.7 + 0.3 * lgMul(C.league()); }
+  const LG2 = { 'Championship': 0.4, 'La Liga 2': 0.3, 'Serie B': 0.25, 'Bundesliga 2': 0.3, 'Ligue 2': 0.2 };
+  function lgScale() { const l = C.league(); return LG2[l] ? LG2[l] : 0.7 + 0.3 * lgMul(l); }
 
   function rounds() { return Math.max(1, num(C.scheduleLen()) || 38); }
   function homeRounds() { return Math.max(1, Math.round(rounds() / 2)); }
@@ -403,11 +404,11 @@
 
   // ---------- NOVINY ----------
 
-  const KINDS = { transfer: 'Prestupy', league: 'Liga', cup: 'Poháre', form: 'Forma', club: 'Klub', money: 'Financie', my: 'Môj tím', record: 'Rekordy' };
+  const KINDS = { transfer: 'Prestupy', league: 'Liga', cup: 'Poháre', euro: 'Európa', award: 'Ocenenia', form: 'Forma', club: 'Klub', money: 'Financie', my: 'Môj tím', record: 'Rekordy' };
 
   function pushStory(kind, head, body, weight, club, mine) {
-    S.news.unshift({ id: S.seq++, s: C.season(), d: C.day(), a: dayAbs(), k: mine && kind !== 'transfer' ? (kind === 'club' || kind === 'money' ? kind : 'my') : kind, h: String(head), b: String(body || ''), w: num(weight) || 1, c: club || '', m: mine ? 1 : 0 });
-    if (S.news.length > 220) S.news.length = 220;
+    S.news.unshift({ id: S.seq++, s: C.season(), d: C.day(), a: dayAbs(), k: mine && kind !== 'transfer' ? (kind === 'club' || kind === 'money' || kind === 'cup' || kind === 'league' || kind === 'euro' || kind === 'award' ? kind : 'my') : kind, h: String(head), b: String(body || ''), w: num(weight) || 1, c: club || '', m: mine ? 1 : 0 });
+    if (S.news.length > 400) S.news.length = 400;
   }
 
   // zrkadlo správ hry do novín (iba zaujímavé)
@@ -418,7 +419,7 @@
       if (!S.init) return;
       if (['transfer', 'board', 'contract', 'finance'].indexOf(type) >= 0 && !/^Sezóna .* skončila/.test(text)) {
         S.news.unshift({ id: S.seq++, s: C.season(), d: C.day(), a: dayAbs(), k: type === 'transfer' ? 'my' : type === 'finance' || type === 'board' ? 'money' : 'my', h: String(text), b: '', w: 1, c: me(), m: 1, mirror: 1 });
-        if (S.news.length > 220) S.news.length = 220;
+        if (S.news.length > 400) S.news.length = 400;
       }
     } catch (e) {}
   };
@@ -585,7 +586,9 @@
       const st1 = C.strength(b);
       const sc = (num(p.ovr) - st1 + 3) - Math.abs(num(p.ovr) - st1 - 2) * 0.3 + rnd(seed + 'x' + i) * 2;
       if (num(p.ovr) < st1 - 7) continue;
-      if (sc > bs) { bs = sc; best = b; }
+      if (window.FM8 && window.FM8.aiOk && !window.FM8.aiOk(p, seller, b, ros(b))) continue;
+      const sc2 = sc + (window.FM8 && window.FM8.aiNeed ? window.FM8.aiNeed(p, ros(b)) : 0);
+      if (sc2 > bs) { bs = sc2; best = b; }
     }
     if (!best) return false;
     const price = Math.max(100000, r50(num(p.price) * (0.85 + 0.4 * rnd(seed + 'F'))));
@@ -763,7 +766,8 @@
     trainMult: function () { return 1 + 0.07 * (S.fac.train - 1); },
     label: function () { return 'Prestupový rozpočet: ' + fm(S.T); },
     shortLabel: function () { return 'Rozpočet (prestupy ' + fm(S.T) + ')'; },
-    state: function () { return S; }
+    state: function () { return S; },
+    story: function (k, h, b, w, c, m) { pushStory(k, h, b, w, c, m); }
   };
 
   // ---------- SNAPSHOT ----------
