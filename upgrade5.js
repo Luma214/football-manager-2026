@@ -773,7 +773,8 @@
   }
 
   function buildCup() {
-    const clubs = leagueStandings.map(function (r) { return r.club; });
+    let clubs = leagueStandings.map(function (r) { return r.club; });
+    try { const extC = runExt('cupClubs')[0]; if (Array.isArray(extC) && extC.length >= 8) { clubs = extC.slice(); if (clubs.indexOf(getCurrentClub()) < 0) clubs.push(getCurrentClub()); } } catch (e) {}
     const n = clubs.length;
     const L = schedule.length;
     const from = roundIdx;
@@ -1008,7 +1009,8 @@
   }
 
   function injuryGames() {
-    const g = Math.random() < 0.2 ? 4 + Math.floor(Math.random() * 5) : 1 + Math.floor(Math.random() * 3);
+    let g = Math.random() < 0.2 ? 4 + Math.floor(Math.random() * 5) : 1 + Math.floor(Math.random() * 3);
+    if (Math.random() < 0.07) g = 10 + Math.floor(Math.random() * 16);
     return Math.max(1, Math.round(g * extProduct('injuryScale')));
   }
 
@@ -2152,6 +2154,21 @@
     drawBox(true);
   };
 
+  window.u5QuickSim = function () {
+    if (m.done || m.bye || m.running || m.sec > 0) return;
+    if (getDayType(dayNum) !== 'Zápas') {
+      dayNote = 'Dnes nie je zápasový deň. Klikni na „Ďalší deň".';
+      drawBox(true);
+      return;
+    }
+    addEvent('Rýchla simulácia celého zápasu.');
+    fastFinish();
+    drawBox(true);
+  };
+
+  let matchPanelTab = 'events';
+  window.u5MatchTab = function (t) { matchPanelTab = t; drawBox(true); };
+
   window.u5PauseToggle = function () {
     if (m.done || m.bye || m.ht || m.sec === 0) return;
     m.running = !m.running;
@@ -2512,6 +2529,8 @@
       ? '<button type="button" class="u5-btn primary" onclick="u5StartHalf(1)">Štart 1. polčas (60s)</button>' : '';
     const h2Btn = (canPlay && m.ht)
       ? '<button type="button" class="u5-btn primary" onclick="u5StartHalf(2)">Štart 2. polčas (60s)</button>' : '';
+    const quickBtn = (canPlay && m.half === 1 && m.sec === 0 && !m.running)
+      ? '<button type="button" class="u5-btn" onclick="u5QuickSim()">⚡ Rýchla simulácia celého zápasu</button>' : '';
     const pauseBtn = (canPlay && !m.ht && m.sec > 0)
       ? '<button type="button" class="u5-btn" onclick="u5PauseToggle()">' + (m.running ? 'Pauza' : 'Pokračovať') + '</button>' : '';
 
@@ -2537,11 +2556,13 @@
         (activeMent !== matchMentality ? ' <span class="u5-bad">Teraz hráš: ' + mentLbl + '</span>' : '') +
       '</div>' +
       '<div class="u5-actions">' +
-        h1Btn + h2Btn + pauseBtn +
+        h1Btn + quickBtn + h2Btn + pauseBtn +
         '<button type="button" class="u5-btn" onclick="u5NextDay()">Ďalší deň →</button>' +
         '<button type="button" class="u5-btn" onclick="u5GoScreen(\'table\')">Tabuľka</button>' +
       '</div>' +
       (m.done ? resultsHtml() : '') +
+      '<div class="u5-mt">' + [['events', 'Udalosti'], ['xi', 'Zostava'], ['subs', 'Striedania']].map(function (t) { return '<button type="button" class="u5-btn' + (matchPanelTab === t[0] ? ' on' : '') + '" onclick="u5MatchTab(\'' + t[0] + '\')">' + t[1] + '</button>'; }).join('') + '</div>' +
+      (matchPanelTab === 'subs' ? (
       (mostTired && bench.length && !m.done
         ? '<div class="u5-sec">' +
             '<b>Striedanie' + (live ? ' (zostáva ' + subsLeft + ')' : ' (pred zápasom bez limitu)') + ':</b><br>' +
@@ -2557,7 +2578,9 @@
             ' <button type="button" class="u5-btn" onclick="u5Sub(document.getElementById(\'u5-out\').value, document.getElementById(\'u5-in\').value)">Vystriedať</button>' +
             ' <button type="button" class="u5-btn" onclick="u5QuickSubTired()">Najunavenejší (' + esc(mostTired.name) + ' ' + Math.round(getFatigue(mostTired.id)) + '%)</button>' +
           '</div>'
-        : '') +
+        : '')
+        || '<div class="u5-sec u5-dim">Teraz nie je možné striedať.</div>') : '') +
+      (matchPanelTab === 'xi' ? (
       '<div data-keep="xi" class="u5-scroll" style="max-height:120px;">' +
         '<b>Zostava na ihrisku (' + slots.filter(Boolean).length + '):</b><br>' +
         slots.map(function (p, i) {
@@ -2570,10 +2593,13 @@
           return '<div>• ' + esc(role) + ': ' + esc(p.name) + ' (' + esc(p.pos) + ', OVR ' + esc(p.ovr) + esc(oop) + ') — únava ' + Math.round(getFatigue(p.id)) + '%' +
             esc(tiredTag) + (yc ? ' 🟨' + yc : '') + (m.sentOff[p.id] ? ' 🟥' : '') + ' | góly: ' + num(p.goals) + '</div>';
         }).join('') +
-      '</div>' +
+      '</div>'
+      ) : '') +
+      (matchPanelTab === 'events' ? (
       '<div data-keep="log" class="u5-scroll" style="max-height:130px;">' +
         '<b>Udalosti zápasu:</b><br>' + m.events.map(function (ev) { return '<div>' + esc(ev) + '</div>'; }).join('') +
       '</div>'
+      ) : '')
     );
   }
 
@@ -2596,14 +2622,15 @@
         '<tr><th>#</th><th>Tím</th><th>Sila</th><th>Z</th><th>V</th><th>R</th><th>P</th><th>Góly</th><th>B</th></tr>' +
         sorted.map(function (r, i) {
           const mine = r.club === myClub;
-          const zone = i === 0 ? 'z1' : i < Math.min(4, total) ? 'z2' : '';
+          let zone = i === 0 ? 'z1' : i < Math.min(4, total) ? 'z2' : '';
+          try { const zz = runExt('tableZones', i, total)[0]; if (zz) zone = String(zz); } catch (e) {}
           return '<tr class="' + zone + (mine ? ' mine' : '') + '">' +
             '<td>' + (i + 1) + '</td><td>' + esc(r.club) + '</td><td>' + getClubStrength(r.club) + '</td>' +
             '<td>' + r.p + '</td><td>' + r.w + '</td><td>' + r.d + '</td><td>' + r.l + '</td>' +
             '<td>' + r.gf + ':' + r.ga + '</td><td><b>' + r.pts + '</b></td></tr>';
         }).join('') +
       '</table>' +
-      '<div class="u5-dim">Zelená: titul / Top 4 • tvoj tím je zvýraznený</div>' +
+      '<div class="u5-dim">' + (runExt('tableLegend')[0] || 'Zelená: titul / Top 4 • tvoj tím je zvýraznený') + '</div>' +
       resultsHtml() +
       (topScorers.length
         ? '<div class="u5-sec"><b>Najlepší strelci:</b> ' + topScorers.map(function (p) { return esc(p.name) + ' (' + esc(p.club) + ': ' + num(p.goals) + ')'; }).join(', ') + '</div>'
@@ -2782,6 +2809,13 @@
       #u5-box .u5-table th,#u5-box .u5-table td{padding:4px 3px;border-bottom:1px solid #222f42;text-align:left;}
       #u5-box .u5-table tr.z1{background:#103322;}
       #u5-box .u5-table tr.z2{background:#0e2419;}
+      #u5-box .u5-mt{display:flex;gap:6px;margin:8px 0;} #u5-box .u5-mt .u5-btn{flex:1;margin:0;} #u5-box .u5-mt .u5-btn.on{background:#1b8f55;color:#fff;}
+      #u5-box .u5-table tr.zcl{background:#102a4a;}
+      #u5-box .u5-table tr.zel{background:#3a2810;}
+      #u5-box .u5-table tr.zecl{background:#0f3a2c;}
+      #u5-box .u5-table tr.zup{background:#123a1a;}
+      #u5-box .u5-table tr.zpo{background:#2c3a12;}
+      #u5-box .u5-table tr.zdn{background:#4a1616;}
       #u5-box .u5-table tr.exp{background:#2a2210;}
       #u5-box .u5-chip{display:inline-block;min-width:18px;text-align:center;border-radius:5px;padding:1px 5px;margin-right:3px;font-size:11px;font-weight:700;color:#06120b;}
       #u5-box .u5-chip.w{background:#4ee08a;} #u5-box .u5-chip.d{background:#c9d1d9;} #u5-box .u5-chip.l{background:#ff8a80;}
@@ -2994,7 +3028,9 @@
     nextFixture: function () { return m && m.home ? { home: m.home, away: m.away, kind: m.kind || 'league', bye: !!m.bye, logged: !!m.logged, cupRound: m.cupRound } : null; },
     scheduleDone: function () { return roundIdx; },
     weeksInSeason: weeksInSeason,
-    wageBill: wageBill
+    wageBill: wageBill,
+    healInjury: function (id, n) { const left = num(injuredMap[id]) - num(n); if (left > 0) injuredMap[id] = left; else delete injuredMap[id]; },
+    resetLeagues: function () { clubLeagueCache = null; invalidateCaches(); }
   };
 
   window.FM5 = {
