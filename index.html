@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="sk">
 <head>
@@ -266,6 +267,7 @@ async function loadDatabase(){
   const missing=required.filter(x=>!headers.includes(x));
   if(missing.length)throw new Error("V databáze chýbajú stĺpce: "+missing.join(", "));
   database=convertPlayers(parsed.data);
+  try{if(window.FM9&&FM9.ingest)FM9.ingest(parsed.data);}catch(e){console.error(e);}
   try{if(window.FM8&&FM8.augment)FM8.augment(database);}catch(e){console.error(e);}
   if(database.length<100){
    const leagueExamples=[...new Set(parsed.data.map(p=>clean(p.league)).filter(Boolean))].slice(0,20);
@@ -484,6 +486,7 @@ loadDatabase();
 <script src="upgrade6.js"></script>
 <script src="upgrade7.js"></script>
 <script src="upgrade8.js"></script>
+<script src="upgrade9.js"></script>
 
 
 </body>
