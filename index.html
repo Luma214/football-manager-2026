@@ -186,10 +186,21 @@ function clean(value){
 
 function leagueName(raw){
  const x=clean(raw).toLowerCase();
+ if(!x)return null;
+ if(x.includes("championship")&&(x.includes("efl")||x.includes("english")||x.includes("sky bet")||x==="championship"))return "Championship";
+ if(x.includes("league one")||x.includes("league two")||x.includes("national league"))return null;
  if(x==="premier league"||x.includes("premier league"))return "Premier League";
- if(x.includes("laliga"))return "La Liga";
+ if(x.includes("laliga")||x.includes("la liga")){
+  if(x.includes("hypermotion")||x.includes("smartbank")||x.includes("segunda")||/(la ?liga)\s*(2|ii)\b/.test(x))return "La Liga 2";
+  return "La Liga";
+ }
+ if(x.includes("serie b"))return "Serie B";
  if(x.includes("serie a"))return "Serie A";
- if(x.includes("bundesliga")&&!x.includes("2"))return "Bundesliga";
+ if(x.includes("bundesliga")){
+  if(x.includes("2")||x.includes("zweite")||x.includes("ii"))return "Bundesliga 2";
+  return "Bundesliga";
+ }
+ if(x.includes("ligue 2"))return "Ligue 2";
  if(x.includes("ligue 1"))return "Ligue 1";
  return null;
 }
@@ -255,6 +266,7 @@ async function loadDatabase(){
   const missing=required.filter(x=>!headers.includes(x));
   if(missing.length)throw new Error("V databáze chýbajú stĺpce: "+missing.join(", "));
   database=convertPlayers(parsed.data);
+  try{if(window.FM8&&FM8.augment)FM8.augment(database);}catch(e){console.error(e);}
   if(database.length<100){
    const leagueExamples=[...new Set(parsed.data.map(p=>clean(p.league)).filter(Boolean))].slice(0,20);
    throw new Error("Načítaných hráčov: "+database.length+". Riadkov CSV: "+parsed.data.length+". Príklady líg: "+leagueExamples.join(", "));
@@ -291,6 +303,7 @@ function startCareer(){
  if(!coach||!club){$("setup-info").textContent="Vyplň meno trénera a vyber klub.";return;}
  const squad=database.filter(p=>p.club===club);
  if(squad.length<11){$("setup-info").textContent="Klub má v databáze iba "+squad.length+" hráčov. Vyber iný klub.";return;}
+ try{if(window.FM8&&FM8.augment)FM8.augment(database);}catch(e){console.error(e);}
  state={
   coach,league,club,
   budget:Math.round(squad.reduce((s,p)=>s+p.ovr,0)/squad.length*650000),
@@ -470,6 +483,7 @@ loadDatabase();
 <script src="upgrade5.js"></script>
 <script src="upgrade6.js"></script>
 <script src="upgrade7.js"></script>
+<script src="upgrade8.js"></script>
 
 
 </body>
