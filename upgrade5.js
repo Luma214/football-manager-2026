@@ -98,6 +98,16 @@
     return out;
   }
 
+  function fireRound(kind, results, extra) {
+    try { runExt('onRound', Object.assign({ kind: kind, season: seasonNo, roundIdx: roundIdx, dayNum: dayNum, results: results || [] }, extra || {})); } catch (e) {}
+  }
+
+  function extProduct(name) {
+    let k = 1;
+    runExt(name).forEach(function (v) { const x = Number(v); if (Number.isFinite(x) && x > 0) k *= x; });
+    return k;
+  }
+
   function extSum(name) {
     const out = runExt.apply(null, arguments);
     let t = 0;
@@ -998,7 +1008,8 @@
   }
 
   function injuryGames() {
-    return Math.random() < 0.2 ? 4 + Math.floor(Math.random() * 5) : 1 + Math.floor(Math.random() * 3);
+    const g = Math.random() < 0.2 ? 4 + Math.floor(Math.random() * 5) : 1 + Math.floor(Math.random() * 3);
+    return Math.max(1, Math.round(g * extProduct('injuryScale')));
   }
 
   // Karty a zranenia v zápasoch, ktoré hráč nevidí (ostatné kluby)
@@ -1083,8 +1094,11 @@
     fin.wages += paid;
     if (paid < weekly) addNews('finance', 'Nemáš dosť peňazí na platy! Doplatok ' + money(weekly - paid) + ' nebol uhradený.');
 
-    if (gateIncome > 0) {
-      const got = changeBudget(gateIncome);
+    let gate = gateIncome;
+    if (gate > 0) gate = Math.max(0, gate + extSum('gateAdj', kind, gate));
+    runExt('weekly', { kind: kind, gate: gate, home: gateIncome > 0 });
+    if (gate > 0) {
+      const got = changeBudget(gate);
       fin.income += got;
     }
 
@@ -1106,6 +1120,7 @@
     });
     lastCupResults = round.ties.map(function (t) { return { tie: t, round: k }; });
     completeCupRound(k);
+    fireRound('cup', [], { cupRound: k, name: cupRoundName(k), ties: round.ties.map(function (t) { return { a: t.a, b: t.b, hg: t.hg, ag: t.ag, w: t.w, pen: t.pen || null }; }) });
     finishEvent('cup', 0);
   }
 
@@ -1250,6 +1265,7 @@
       lastRoundNo = roundIdx + 1;
       roundIdx += 1;
       addNews('match', 'Kolo ' + lastRoundNo + ': tvoj tím mal voľno.');
+      fireRound('league', results, { bye: true });
       finishEvent('league', 0);
       return;
     }
@@ -1274,6 +1290,7 @@
       lastCupResults = round.ties.map(function (t) { return { tie: t, round: k }; });
       addNews('cup', 'Pohár – ' + cupRoundName(k) + ': ' + label + (tie && tie.pen ? ' (pen. ' + tie.pen.a + ':' + tie.pen.b + ')' : '') + '.');
       completeCupRound(k);
+      fireRound('cup', [], { cupRound: k, name: cupRoundName(k), ties: round.ties.map(function (t) { return { a: t.a, b: t.b, hg: t.hg, ag: t.ag, w: t.w, pen: t.pen || null }; }) });
       finishEvent('cup', info.gate);
       return;
     }
@@ -1289,6 +1306,7 @@
     lastRoundNo = roundIdx + 1;
     roundIdx += 1;
     addNews('match', 'Liga, ' + lastRoundNo + '. kolo: ' + label + ' (' + (info.res === 'W' ? 'výhra' : info.res === 'D' ? 'remíza' : 'prehra') + ').');
+    fireRound('league', results, { mineRes: info.res });
     finishEvent('league', info.gate);
   }
 
@@ -2972,7 +2990,11 @@
     matchLive: function () { return !!(m && !m.logged && !m.bye && m.sec > 0); },
     teamBonus: function (c, d) { teamBonus[c] = Number(clamp((teamBonus[c] || 0) + d, -3, 3.5).toFixed(2)); },
     userKey: getUserKey, dayNote: function (t) { dayNote = String(t); },
-    renewCost: renewCost
+    renewCost: renewCost,
+    nextFixture: function () { return m && m.home ? { home: m.home, away: m.away, kind: m.kind || 'league', bye: !!m.bye, logged: !!m.logged, cupRound: m.cupRound } : null; },
+    scheduleDone: function () { return roundIdx; },
+    weeksInSeason: weeksInSeason,
+    wageBill: wageBill
   };
 
   window.FM5 = {
