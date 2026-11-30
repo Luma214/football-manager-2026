@@ -1,4 +1,4 @@
-/* FOOTBALL MANAGER 2026/27 – UPDATE 6 (upgrade6.js)
+/* FOOTBALL MANAGER 2026/27 – UPDATE 6 (upgrade6.js, s háčikmi pre Update 7)
    V index.html nechaj (v tomto poradí):  upgrade.js, upgrade2.js, upgrade5.js, upgrade6.js
 
    NOVÉ:  súpiska s triedením a kartou hráča • 34 reálnych formácií • alternatívne pozície a preškoľovanie pri tréningu •
@@ -59,6 +59,27 @@
   }
 
   let S = freshState();
+
+  // napojenie na Update 7 (ak je načítaný): prestupový rozpočet, mzdový limit, zárobky z predaja
+  function fm7() { return window.FM7 || null; }
+  function spendGuard(cost, kind, info) {
+    const f = fm7();
+    if (!f || typeof f.guard !== 'function') return '';
+    try { return f.guard(cost, kind, info || {}) || ''; } catch (e) { return ''; }
+  }
+  function spendDone(cost, kind) {
+    const f = fm7();
+    if (f && typeof f.spent === 'function') { try { f.spent(cost, kind); } catch (e) {} }
+  }
+  function earnedHook(amount, kind, p) {
+    const f = fm7();
+    if (f && typeof f.earned === 'function') { try { f.earned(amount, kind, p); } catch (e) {} }
+  }
+  function trainMult() {
+    const f = fm7();
+    if (f && typeof f.trainMult === 'function') { try { return Number(f.trainMult()) || 1; } catch (e) {} }
+    return 1;
+  }
 
   function ms(v) { return Math.round(num(v)); }
 
@@ -884,7 +905,7 @@
     const formMul = 1 + (clamp(num(p.form) || 75, 40, 99) - 75) / 250;
     let v = 2.25 * ageFactor(num(p.age) || 25) * clamp(gap / 16, 0, 1.1) * I.xp * focusMul(focus, p) * planMul(p) * fatMul * ptMul * formMul;
     if (C.injured(p.id)) v *= 0.3;
-    return v;
+    return v * trainMult();
   }
 
   function growPlayer(p) {
@@ -1715,6 +1736,12 @@
     const o = n.final;
     const fee = num(n.fee);
     const cost = fee + o.bonus;
+    const guardMsg = spendGuard(cost, 'sign', { wage: o.wage, player: p, free: p.club === C.FREE });
+    if (guardMsg) {
+      n.stage = 'player';
+      n.log.push(['sys', guardMsg]);
+      return false;
+    }
     if (C.budget() < cost) {
       n.stage = 'player';
       n.log.push(['sys', 'Na zaplatenie ' + money(cost) + ' (odstupné ' + money(fee) + ' + bonus ' + money(o.bonus) + ') nemáš dosť peňazí. Zníž ponuku alebo uvoľni rozpočet.']);
@@ -1728,6 +1755,7 @@
     const from = p.club;
     const paid = -C.change(-cost);
     C.finAdd('signings', paid);
+    spendDone(paid, 'sign');
     p.club = me();
     p.transferStatus = 'none';
     C.setContract(p.id, { end: C.season() + o.years, wage: o.wage });
@@ -1781,7 +1809,7 @@
     let html = '<div class="u6-ch"><div><div class="u6-cname">' + (renew ? '📄 Zmluva: ' : '🤝 Rokovanie: ') + esc(p.name) + '</div>' +
       '<div class="u6-dim">' + esc(p.club) + ' • ' + esc(np(p.pos)) + ' • OVR ' + esc(p.ovr) + ' • ' + (p.age ? esc(p.age) + ' r.' : '') + '</div></div>' +
       '<button type="button" class="u6-x" onclick="u6CloseModal()">✕</button></div>';
-    html += '<div class="u6-grid"><div><b>' + esc(money(V)) + '</b><small>Trhová hodnota</small></div><div><b>' + esc(money(C.budget())) + '</b><small>Tvoj rozpočet</small></div>' +
+    html += '<div class="u6-grid"><div><b>' + esc(money(V)) + '</b><small>Trhová hodnota</small></div><div><b>' + esc(money(C.budget())) + '</b><small>' + (fm7() && fm7().shortLabel ? esc(fm7().shortLabel()) : 'Tvoj rozpočet') + '</small></div>' +
       '<div><b>' + (n.stage === 'club' ? (MAX_CLUB_TRIES - n.tries) : n.stage === 'player' ? (MAX_PLAYER_TRIES - n.pTries) : '—') + '</b><small>Zostáva pokusov</small></div></div>';
     html += '<div class="u6-chat">' + n.log.map(function (l) { return '<div class="u6-msg ' + l[0] + '">' + esc(l[1]) + '</div>'; }).join('') +
       (n.log.length ? '' : '<div class="u6-dim">' + (n.stage === 'club' ? 'Pošli klubu prvú ponuku.' : 'Navrhni hráčovi zmluvu.') + '</div>') + '</div>';
@@ -1862,6 +1890,8 @@
     const offer = mil(readNum('u6-fee'));
     if (!(offer > 0)) { toast('Zadaj sumu odstupného.'); return; }
     if (offer > C.budget()) { toast('Takú sumu nemáš v rozpočte (' + money(C.budget()) + ').'); return; }
+    const gmsg = spendGuard(offer, 'offer', { player: p });
+    if (gmsg) { toast(gmsg); return; }
     n.last = offer;
     n.log.push(['me', 'Ty: Ponúkam ' + money(offer) + '.']);
     respondClub(p, n, offer);
@@ -1933,7 +1963,10 @@
     const t = loanTerms(p);
     const fee = withOption ? t.fee : r50(t.fee * 0.75);
     if (C.budget() < fee) { toast('Na poplatok ' + money(fee) + ' nemáš dosť peňazí.'); return; }
+    const gmsg = spendGuard(fee, 'loan', { wage: t.wage, player: p });
+    if (gmsg) { toast(gmsg); return; }
     const from = p.club;
+    spendDone(fee, 'loan');
     C.finAdd('signings', -C.change(-fee));
     S.loans[pid(p)] = { from: from, fee: fee, option: withOption ? t.option : 0, season: C.season() };
     p.loanedFrom = from;
@@ -1959,6 +1992,9 @@
     if (!p || !L || !L.option || p.club !== me()) return;
     if (!C.windowOpen()) { toast('Opciu možno využiť len v prestupovom okne – ' + C.windowHint() + '.'); return; }
     if (C.budget() < L.option) { toast('Na opciu ' + money(L.option) + ' nemáš dosť peňazí.'); return; }
+    const gmsg = spendGuard(L.option, 'option', { player: p });
+    if (gmsg) { toast(gmsg); return; }
+    spendDone(L.option, 'option');
     C.finAdd('signings', -C.change(-L.option));
     const wage = Math.max(C.wageFor(p), num(C.contract(p).wage));
     C.setContract(p.id, { end: C.season() + 3, wage: r5(wage * 1.05) });
@@ -2033,10 +2069,12 @@
     if (!p) return;
     if (o.type === 'transfer') {
       news('transfer', p.name + ' odišiel do ' + o.club + ' za ' + money(o.amount) + '.');
+      earnedHook(o.amount, 'sale', p);
       C.delContract(p.id);
       delete S.retrain[pid(p)];
       if (S.captain === pid(p)) { S.captain = ''; autoCaptain(false); }
     } else if (o.type === 'loan') {
+      earnedHook(o.amount, 'loanfee', p);
       S.outLoans[pid(p)] = { club: o.club, option: r50(playerValue(p) * (1.1 + 0.2 * rnd('lo|' + o.id))), season: C.season() };
       news('transfer', p.name + ' odišiel na hosťovanie do ' + o.club + ' (opcia na odkúpenie ' + money(S.outLoans[pid(p)].option) + ').');
     }
@@ -2118,7 +2156,7 @@
     });
     const total = list.length;
     list = list.slice(0, 80);
-    let html = '<div class="u6-mk-info">Prestupové okno: <b style="color:' + (open ? '#4ee08a' : '#ff8a80') + '">' + esc(C.windowText()) + '</b> • Rozpočet: <b>' + esc(money(C.budget())) + '</b> • Káder: ' + myRoster().length + '/' + C.MAX + '</div>' +
+    let html = '<div class="u6-mk-info">Prestupové okno: <b style="color:' + (open ? '#4ee08a' : '#ff8a80') + '">' + esc(C.windowText()) + '</b> • Rozpočet: <b>' + esc(money(C.budget())) + '</b>' + (fm7() && fm7().label ? ' • ' + esc(fm7().label()) : '') + ' • Káder: ' + myRoster().length + '/' + C.MAX + '</div>' +
       '<div class="u6-chips">' + [['all', 'Všetci'], ['free', 'Voľní'], ['watch', '★ Sledovaní'], ['young', 'Talenty ≤21']].map(function (b) {
         return '<button type="button" class="u6-chip' + (MK.mode === b[0] ? ' on' : '') + '" onclick="u6MkSet(\'mode\',\'' + b[0] + '\')">' + b[1] + '</button>';
       }).join('') + '</div>' +
@@ -3206,6 +3244,7 @@
         const chance = clamp(0.25 + (seasonAvg(p) - 6.5) * 0.5, 0.05, 0.85);
         if (rnd('opt|' + id + '|' + season) < chance) {
           C.finAdd('prizes', C.change(L.option));
+          earnedHook(L.option, 'sale', p);
           p.club = L.club;
           delete p.loanedFrom; delete p.loanedTo;
           p.transferStatus = 'none';
