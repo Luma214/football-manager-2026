@@ -9,11 +9,13 @@
 
   const USERS_KEY = 'fm26_u2_users_v1';
   const SAVES_KEY = 'fm26_u2_saves_v1';
+  const PATCH_FIELDS = ['club', 'goals', 'assists', 'apps', 'ratingSum', 'avgRating', 'transferStatus', 'loanedTo', 'loanedFrom', 'form'];
 
   let currentUser = null;
   let activeView = null;
   let lastActionFeedback = '';
   let dbStatusText = 'Kontrolujem databázu (zvyčajne do 2–5 s)...';
+  let dbFailed = false;
 
   function esc(v) {
     return String(v ?? '').replace(/[&<>"']/g, c => ({
@@ -60,7 +62,7 @@
   }
 
   function setUsersMap(m) {
-    saveJson(USERS_KEY, m);
+    return saveJson(USERS_KEY, m);
   }
 
   function getSavesMap() {
@@ -69,7 +71,7 @@
   }
 
   function setSavesMap(m) {
-    saveJson(SAVES_KEY, m);
+    return saveJson(SAVES_KEY, m);
   }
 
   function normPos(pos) {
@@ -126,6 +128,11 @@
 
   function hydratePlayer(p) {
     if (!p || typeof p !== 'object') return p;
+    if (p._h) return p;
+    p._h = 1;
+
+    if (!p.origClub) p.origClub = p.club;
+
     const main = normPos(p.pos || 'CM');
     p.pos = main;
 
@@ -207,8 +214,6 @@
       state.lineup = state.players.slice(0, 11).map(p => p.id);
       state.squadOrder = state.players.slice(11).map(p => p.id);
       dbStatusText = 'Databáza sa nepodarila pripojiť — načítaný ukážkový tím pre okamžité hranie.';
-    } else {
-      dbStatusText = 'Databáza je pripravená.';
     }
   }
 
@@ -218,6 +223,78 @@
     if (Array.isArray(state.players)) state.players.forEach(hydratePlayer);
     if (!Array.isArray(state.inboxOffers)) state.inboxOffers = [];
     if (!Number.isFinite(Number(state.lastOfferRound))) state.lastOfferRound = -1;
+  }
+
+  function startDemoCareer() {
+    if (typeof state !== 'undefined' && state) return;
+    state = {
+      coach: 'Ukážkový tréner',
+      league: 'Premier League',
+      club: 'Ukážkový klub',
+      budget: 5000000,
+      players: [],
+      formation: '4-3-3',
+      lineup: [],
+      trainingCount: 0
+    };
+    state.players = createDemoPlayers();
+
+    const byId = id => document.getElementById(id);
+    ['loading', 'setup'].forEach(id => { const el = byId(id); if (el) el.classList.add('hidden'); });
+    const game = byId('game');
+    if (game) game.classList.remove('hidden');
+
+    const fsel = byId('formation');
+    if (fsel && typeof FORMATIONS !== 'undefined') {
+      fsel.innerHTML = Object.keys(FORMATIONS).map(f => '<option value="' + f + '">' + f + '</option>').join('');
+    }
+
+    if (typeof window.resetLineup === 'function') window.resetLineup();
+    if (typeof window.renderAll === 'function') {
+      try { window.renderAll(); } catch (e) {}
+    }
+    if (typeof window.showTab === 'function') {
+      try { window.showTab('team'); } catch (e) {}
+    }
+    setFeedback('Databáza nie je dostupná, hráš s ukážkovým tímom.');
+  }
+
+  function updateDbLabel() {
+    const el = document.querySelector('.u2-auth-db');
+    if (el) el.textContent = dbStatusText;
+  }
+
+  function startDbWatch() {
+    let tries = 0;
+    const timer = setInterval(() => {
+      tries++;
+      const dbOk = typeof database !== 'undefined' && Array.isArray(database) && database.length > 0;
+      const st = document.getElementById('status');
+      const failed = !!(st && /Chyba načítania/i.test(st.textContent || ''));
+
+      if (dbOk) {
+        dbStatusText = 'Databáza je pripravená (' + database.length + ' hráčov).';
+        updateDbLabel();
+        clearInterval(timer);
+      } else if (failed) {
+        dbFailed = true;
+        dbStatusText = 'Databáza sa nepodarila pripojiť — po prihlásení sa načíta ukážkový tím.';
+        updateDbLabel();
+        clearInterval(timer);
+        if (currentUser) startDemoCareer();
+      } else if (tries > 120) {
+        clearInterval(timer);
+      }
+    }, 500);
+  }
+
+  function afterLogin(msg) {
+    hydrateState();
+    if (dbFailed && (typeof state === 'undefined' || !state)) startDemoCareer();
+    setFeedback(msg);
+    if (typeof window.renderAll === 'function' && typeof state !== 'undefined' && state) {
+      try { window.renderAll(); } catch (e) {}
+    }
   }
 
   function getBudget() {
@@ -266,36 +343,113 @@
     return state.players.filter(p => p.club === state.club);
   }
 
+  function removeFromSquad(playerId) {
+    if (typeof state === 'undefined' || !state) return;
+    const sid = String(playerId);
+    const removed = state.players.find(p => String(p.id) === sid);
+
+    if (Array.isArray(state.squadOrder)) {
+      state.squadOrder = state.squadOrder.filter(id => String(id) !== sid);
+    }
+    if (Array.isArray(state.lineup)) {
+      const i = state.lineup.findIndex(id => String(id) === sid);
+      if (i >= 0) {
+        const used = new Set(state.lineup.map(String));
+        const cands = getMyPlayers()
+          .filter(p => String(p.id) !== sid && !used.has(String(p.id)))
+          .sort((a, b) => {
+            const sa = removed && a.pos === removed.pos ? 1 : 0;
+            const sb = removed && b.pos === removed.pos ? 1 : 0;
+            return (sb - sa) || ((Number(b.ovr) || 0) - (Number(a.ovr) || 0));
+          });
+        state.lineup[i] = cands.length ? cands[0].id : null;
+      }
+    }
+  }
+
+  function isChanged(p) {
+    return p.club !== p.origClub ||
+      (Number(p.apps) || 0) > 0 ||
+      (Number(p.goals) || 0) > 0 ||
+      (Number(p.assists) || 0) > 0 ||
+      (p.transferStatus && p.transferStatus !== 'none') ||
+      (p.form !== undefined && p.form !== 75);
+  }
+
+  function resetPlayer(p) {
+    if (p.origClub) p.club = p.origClub;
+    p.transferStatus = 'none';
+    delete p.loanedTo;
+    delete p.loanedFrom;
+    p.goals = 0;
+    p.assists = 0;
+    p.apps = 0;
+    p.ratingSum = 0;
+    p.avgRating = 6.7;
+    p.form = 75;
+  }
+
   function buildSaveSnapshot() {
     if (typeof state === 'undefined' || !state) return null;
     hydrateState();
+    const all = Array.isArray(state.players) ? state.players : [];
+    const full = all.length <= 500;
+    let saved;
+    if (full) {
+      saved = all.map(p => ({ ...p }));
+    } else {
+      saved = all.filter(isChanged).map(p => {
+        const o = { id: p.id };
+        PATCH_FIELDS.forEach(k => { if (p[k] !== undefined) o[k] = p[k]; });
+        return o;
+      });
+    }
     return {
       savedAt: new Date().toLocaleString('sk-SK'),
       club: state.club || 'Klub',
       coach: state.coach || '',
+      league: state.league || '',
       budget: getBudget(),
       formation: state.formation || '4-3-3',
       lineup: Array.isArray(state.lineup) ? state.lineup.slice() : [],
       squadOrder: Array.isArray(state.squadOrder) ? state.squadOrder.slice() : [],
-      inboxOffers: Array.isArray(state.inboxOffers) ? state.inboxOffers.slice() : [],
+      inboxOffers: Array.isArray(state.inboxOffers) ? state.inboxOffers.map(o => ({ ...o })) : [],
       lastOfferRound: Number(state.lastOfferRound) || -1,
-      players: Array.isArray(state.players) ? state.players.map(p => ({ ...p })) : []
+      full,
+      players: saved
     };
   }
 
   function applySaveSnapshot(snap) {
     if (!snap || typeof state === 'undefined' || !state) return false;
+    hydrateState();
     if (snap.club) state.club = snap.club;
     if (snap.coach !== undefined) state.coach = snap.coach;
+    if (snap.league) state.league = snap.league;
     if (snap.formation) state.formation = snap.formation;
     if (Array.isArray(snap.lineup)) state.lineup = snap.lineup.slice();
     if (Array.isArray(snap.squadOrder)) state.squadOrder = snap.squadOrder.slice();
-    if (Array.isArray(snap.inboxOffers)) state.inboxOffers = snap.inboxOffers.slice();
+    if (Array.isArray(snap.inboxOffers)) state.inboxOffers = snap.inboxOffers.map(o => ({ ...o }));
     if (snap.lastOfferRound !== undefined) state.lastOfferRound = Number(snap.lastOfferRound);
+
     if (Array.isArray(snap.players)) {
-      state.players = snap.players.map(p => hydratePlayer({ ...p }));
+      if (snap.full) {
+        state.players = snap.players.map(p => hydratePlayer({ ...p }));
+      } else {
+        const byId = new Map(state.players.map(p => [String(p.id), p]));
+        state.players.forEach(resetPlayer);
+        snap.players.forEach(o => {
+          const p = byId.get(String(o.id));
+          if (!p) return;
+          PATCH_FIELDS.forEach(k => { if (o[k] !== undefined) p[k] = o[k]; });
+        });
+      }
     }
+
     setBudget(snap.budget ?? getBudget());
+
+    const fsel = document.getElementById('formation');
+    if (fsel && state.formation) fsel.value = state.formation;
 
     if (typeof window.renderAll === 'function') {
       try { window.renderAll(); } catch (e) {}
@@ -312,10 +466,16 @@
     const userKey = normKey(currentUser);
     if (!savesMap[userKey]) savesMap[userKey] = [null, null, null];
     const snap = buildSaveSnapshot();
-    if (!snap) return;
+    if (!snap) {
+      setFeedback('Najprv začni kariéru, potom ju môžeš uložiť.');
+      return;
+    }
     savesMap[userKey][slotIdx] = snap;
-    setSavesMap(savesMap);
-    setFeedback('Kariéra uložená do slotu Save ' + (slotIdx + 1) + '.');
+    if (setSavesMap(savesMap)) {
+      setFeedback('Kariéra uložená do slotu Save ' + (slotIdx + 1) + '.');
+    } else {
+      setFeedback('Uloženie zlyhalo: v prehliadači nie je dosť miesta. Vymaž iný slot.');
+    }
     renderPanelContent();
   };
 
@@ -325,6 +485,10 @@
     const userKey = normKey(currentUser);
     const snap = savesMap[userKey] && savesMap[userKey][slotIdx];
     if (!snap) return;
+    if (typeof state === 'undefined' || !state) {
+      setFeedback('Najprv začni kariéru, potom môžeš načítať save.');
+      return;
+    }
     applySaveSnapshot(snap);
     setFeedback('Načítaný slot Save ' + (slotIdx + 1) + ' (' + (snap.club || 'Klub') + ').');
     window.u2ClosePanel();
@@ -341,14 +505,51 @@
     renderPanelContent();
   };
 
-  function generateOffersIfNeeded() {
-    hydrateState();
-    if (typeof state === 'undefined' || !state) return;
-    const round = Number(state.round ?? state.matchday ?? state.week ?? 0);
-    if (state.lastOfferRound === round && state.inboxOffers.length > 0) return;
+  function makeOffer(pick, round) {
+    const exists = state.inboxOffers.some(o => String(o.playerId) === String(pick.id) && o.status === 'pending');
+    if (exists) return false;
 
     const clubs = ['Real Madrid', 'Atlético Madrid', 'Arsenal', 'Borussia Dortmund', 'Inter', 'Milan', 'Napoli', 'Aston Villa', 'Leverkusen', 'Marseille']
       .filter(c => c !== state.club);
+    const club = clubs[Math.floor(Math.random() * clubs.length)] || 'FC Porto';
+    const basePrice = Number(pick.price) || (typeof window.estimateValue === 'function' ? window.estimateValue(pick) : 5000000);
+
+    const offer = {
+      id: 'off_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      playerId: pick.id,
+      playerName: pick.name,
+      pos: pick.pos,
+      ovr: pick.ovr,
+      club,
+      status: 'pending'
+    };
+
+    if (pick.transferStatus === 'loan') {
+      offer.type = 'loan';
+      offer.amount = Math.max(100000, Math.round((basePrice * 0.12) / 50000) * 50000);
+    } else {
+      offer.type = 'transfer';
+      offer.amount = Math.max(200000, Math.round((basePrice * (0.85 + Math.random() * 0.35)) / 100000) * 100000);
+    }
+
+    state.inboxOffers.unshift(offer);
+    return true;
+  }
+
+  function generateOffersIfNeeded(forcePlayer) {
+    hydrateState();
+    if (typeof state === 'undefined' || !state) return;
+    const round = Number(state.round ?? state.matchday ?? state.week ?? 0);
+
+    if (forcePlayer) {
+      if (forcePlayer.transferStatus === 'listed' || forcePlayer.transferStatus === 'loan') {
+        makeOffer(forcePlayer, round);
+      }
+      state.lastOfferRound = round;
+      return;
+    }
+
+    if (state.lastOfferRound === round && state.inboxOffers.length > 0) return;
 
     const eligible = getMyPlayers().filter(p => p.transferStatus === 'listed' || p.transferStatus === 'loan');
     if (!eligible.length) {
@@ -357,53 +558,18 @@
     }
 
     const pick = eligible[Math.floor(Math.random() * eligible.length)];
-    const exists = state.inboxOffers.some(o => String(o.playerId) === String(pick.id) && o.status === 'pending');
-    if (exists) {
-      state.lastOfferRound = round;
-      return;
-    }
-
-    const club = clubs[Math.floor(Math.random() * clubs.length)] || 'FC Porto';
-    const basePrice = Number(pick.price) || (typeof window.estimateValue === 'function' ? window.estimateValue(pick) : 5000000);
-
-    if (pick.transferStatus === 'loan') {
-      const fee = Math.max(100000, Math.round((basePrice * 0.12) / 50000) * 50000);
-      state.inboxOffers.unshift({
-        id: 'off_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-        type: 'loan',
-        playerId: pick.id,
-        playerName: pick.name,
-        pos: pick.pos,
-        ovr: pick.ovr,
-        club,
-        amount: fee,
-        status: 'pending'
-      });
-    } else {
-      const sum = Math.max(200000, Math.round((basePrice * (0.85 + Math.random() * 0.35)) / 100000) * 100000);
-      state.inboxOffers.unshift({
-        id: 'off_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-        type: 'transfer',
-        playerId: pick.id,
-        playerName: pick.name,
-        pos: pick.pos,
-        ovr: pick.ovr,
-        club,
-        amount: sum,
-        status: 'pending'
-      });
-    }
-
+    makeOffer(pick, round);
     state.lastOfferRound = round;
   }
 
   window.u2SetStatus = function (playerId, status) {
     hydrateState();
+    if (typeof state === 'undefined' || !state) return;
     const p = state.players.find(x => String(x.id) === String(playerId));
     if (!p) return;
     p.transferStatus = status;
     if (status === 'listed' || status === 'loan') {
-      generateOffersIfNeeded();
+      generateOffersIfNeeded(p);
     }
     const label = status === 'listed' ? 'prestupovú listinu' : status === 'loan' ? 'hosťovanie' : 'základný káder';
     setFeedback('Hráč ' + p.name + ' presunutý na: ' + label + '.');
@@ -412,6 +578,7 @@
 
   window.u2DecideOffer = function (offerId, accept) {
     hydrateState();
+    if (typeof state === 'undefined' || !state) return;
     const offer = state.inboxOffers.find(o => o.id === offerId);
     if (!offer || offer.status !== 'pending') return;
 
@@ -426,21 +593,16 @@
           player.club = offer.club;
           player.transferStatus = 'none';
         }
-        if (Array.isArray(state.lineup)) {
-          state.lineup = state.lineup.filter(id => String(id) !== String(offer.playerId));
-        }
-        if (Array.isArray(state.squadOrder)) {
-          state.squadOrder = state.squadOrder.filter(id => String(id) !== String(offer.playerId));
-        }
+        removeFromSquad(offer.playerId);
         setFeedback('Ponuka prijatá: ' + offer.playerName + ' prestúpil do ' + offer.club + '.');
       } else if (offer.type === 'loan') {
         if (player) {
+          player.loanedFrom = player.club;
           player.loanedTo = offer.club;
+          player.club = offer.club;
           player.transferStatus = 'loaned_out';
         }
-        if (Array.isArray(state.lineup)) {
-          state.lineup = state.lineup.filter(id => String(id) !== String(offer.playerId));
-        }
+        removeFromSquad(offer.playerId);
         setFeedback('Ponuka prijatá: ' + offer.playerName + ' odchádza na hosťovanie do ' + offer.club + '.');
       }
 
@@ -449,6 +611,7 @@
       }
     } else {
       offer.status = 'rejected';
+      if (player && player.transferStatus !== 'none') player.transferStatus = 'none';
       setFeedback('Ponuka klubu ' + offer.club + ' na hráča ' + offer.playerName + ' bola zamietnutá.');
     }
 
@@ -491,7 +654,7 @@
     }
     setBaseGameHidden(false);
     document.querySelectorAll('.u2-top-btn').forEach(b => b.classList.remove('active'));
-    if (typeof window.renderAll === 'function') {
+    if (typeof window.renderAll === 'function' && typeof state !== 'undefined' && state) {
       try { window.renderAll(); } catch (e) {}
     }
   };
@@ -695,11 +858,7 @@
         setUsersMap(users);
         currentUser = rawUser;
         overlay.style.display = 'none';
-        hydrateState();
-        setFeedback('Účet ' + rawUser + ' bol vytvorený. Vyber klub a formáciu a môžeš hrať.');
-        if (typeof window.renderAll === 'function') {
-          try { window.renderAll(); } catch (e) {}
-        }
+        afterLogin('Účet ' + rawUser + ' bol vytvorený. Vyber klub a formáciu a môžeš hrať.');
       } else {
         const account = users[key];
         if (!account) {
@@ -712,11 +871,7 @@
         }
         currentUser = account.username || rawUser;
         overlay.style.display = 'none';
-        hydrateState();
-        setFeedback('Prihlásený ako ' + currentUser + '. Kliknutím na hráčov ich vymeníš medzi ihriskom, lavičkou a rezervou.');
-        if (typeof window.renderAll === 'function') {
-          try { window.renderAll(); } catch (e) {}
-        }
+        afterLogin('Prihlásený ako ' + currentUser + '. Kliknutím na hráčov ich vymeníš medzi ihriskom, lavičkou a rezervou.');
       }
     });
   }
@@ -764,11 +919,13 @@
     fb.insertAdjacentElement('afterend', panel);
 
     document.addEventListener('click', ev => {
-      const btn = ev.target.closest('button, a, [role="tab"]');
-      if (!btn || !activeView) return;
-      if (!btn.closest('#u2-topbar') && !btn.closest('#u2-panel') && !btn.closest('#u2-auth-overlay')) {
-        window.u2ClosePanel();
-      }
+      if (!activeView) return;
+      const path = typeof ev.composedPath === 'function' ? ev.composedPath() : [];
+      const inside = path.some(n => n && n.id && (n.id === 'u2-topbar' || n.id === 'u2-panel' || n.id === 'u2-auth-overlay'));
+      if (inside) return;
+      const btn = ev.target.closest && ev.target.closest('button, a, [role="tab"]');
+      if (!btn) return;
+      window.u2ClosePanel();
     });
   }
 
@@ -778,11 +935,12 @@
     if (!squadRoot) return;
 
     const myPlayers = getMyPlayers();
-    squadRoot.querySelectorAll('table tr, .squad-row, .player-row').forEach((tr, idx) => {
+    squadRoot.querySelectorAll('table tr, .squad-row, .player-row').forEach(tr => {
       if (tr.querySelector('th')) return;
       if (tr.dataset.u2SquadReady === '1') return;
-      const txt = tr.textContent || '';
-      const p = myPlayers.find(pl => pl.name && txt.includes(pl.name)) || myPlayers[idx];
+      const firstCell = tr.querySelector('td');
+      const nm = firstCell ? firstCell.textContent.trim() : '';
+      const p = myPlayers.find(pl => pl.name === nm);
       if (!p) return;
 
       tr.dataset.u2SquadReady = '1';
@@ -988,6 +1146,7 @@
     ensureQuickStartAndHelp();
     enhanceSquadDisplay();
     showAuthOverlay();
+    startDbWatch();
   }
 
   if (document.readyState === 'loading') {
