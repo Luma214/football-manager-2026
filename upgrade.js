@@ -123,21 +123,26 @@
       '4-4-2': [1, 4, 4, 2],
       '4-1-4-1': [1, 4, 1, 4, 1],
       '4-3-2-1': [1, 4, 3, 2, 1],
+      '4-2-2-2': [1, 4, 2, 2, 2],
+      '4-5-1': [1, 4, 5, 1],
+      '4-1-2-1-2': [1, 4, 1, 2, 1, 2],
       '3-4-3': [1, 3, 4, 3],
       '3-5-2': [1, 3, 5, 2],
-      '5-3-2': [1, 5, 3, 2]
+      '5-3-2': [1, 5, 3, 2],
+      '5-2-3': [1, 5, 2, 3]
     };
     if (m[form]) return m[form];
     const rows = [];
-    let cur = 0;
+    let prev = null;
     roles.forEach(r => {
-      cur++;
-      if ([1, 4, 3, 3].includes(cur) && rows.length < 4) {
-        rows.push(cur);
-        cur = 0;
+      const g = posGroup(normPos(r));
+      if (g !== prev) {
+        rows.push(1);
+        prev = g;
+      } else {
+        rows[rows.length - 1]++;
       }
     });
-    if (cur) rows.push(cur);
     return rows;
   }
 
@@ -228,19 +233,15 @@
     const startBtn = Array.from(document.querySelectorAll('button')).find(b =>
       /začať|nová kariéra|hrať/i.test((b.textContent || '').trim())
     );
-    const nameInput = document.querySelector('input[type="text"]');
-    const box = (nameInput && (nameInput.closest('.card, .panel, .box, form, div') || nameInput.parentElement)) || (startBtn && startBtn.parentElement);
+    const nameInput = document.querySelector('#coach, input[type="text"], input:not([type])');
+    const box = (nameInput && (nameInput.closest('section, .card, .panel, .box, form') || nameInput.parentElement)) || (startBtn && startBtn.parentElement);
     if (!box || box.dataset.menuReady === '1') return;
     box.dataset.menuReady = '1';
 
-    if (startBtn && nameInput) {
-      const hiddenItems = [];
-      box.querySelectorAll('input, select, label').forEach(el => {
-        const target = el.closest('.row, .field, label, div') || el;
-        if (target && target !== box && !target.contains(startBtn) && !hiddenItems.includes(target)) {
-          hiddenItems.push(target);
-        }
-      });
+    if (startBtn && nameInput && startBtn.parentNode === box) {
+      const hiddenItems = Array.from(box.children).filter(el =>
+        el !== startBtn && !/^H[1-6]$/.test(el.tagName) && !el.contains(startBtn)
+      );
       if (hiddenItems.length) {
         hiddenItems.forEach(el => { el.style.display = 'none'; });
         const playBtn = document.createElement('button');
