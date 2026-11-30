@@ -1,4 +1,6 @@
-/* FOOTBALL MANAGER 2026/27 – UPDATE 2 (upgrade2.js)
+/* FOOTBALL MANAGER 2026/27 – UPDATE 2 (upgrade2.js) – verzia pre Update 5
+   - Opravy: okno updatu 5 sa už neskrýva, ponuky chodia každé kolo, save slot obsahuje aj ligu/zmluvy/pohár, ponuky rešpektujú prestupové okno
+
    - Jasný stav načítania databázy + ukážkový tím pri výpadku
    - Rýchly výber klubu a formácie + stručná nápoveda na striedanie a lavičku
    - Spätná väzba pri akciách (výmena, tréning, savy, prestupy) + mobilná čitateľnosť
@@ -414,7 +416,9 @@
       lineup: Array.isArray(state.lineup) ? state.lineup.slice() : [],
       squadOrder: Array.isArray(state.squadOrder) ? state.squadOrder.slice() : [],
       inboxOffers: Array.isArray(state.inboxOffers) ? state.inboxOffers.map(o => ({ ...o })) : [],
-      lastOfferRound: Number(state.lastOfferRound) || -1,
+      lastOfferRound: Number.isFinite(Number(state.lastOfferRound)) ? Number(state.lastOfferRound) : -1,
+      round: currentRound(),
+      u5: (window.FM5 && typeof window.FM5.getSnapshot === 'function') ? window.FM5.getSnapshot() : null,
       full,
       players: saved
     };
@@ -431,6 +435,7 @@
     if (Array.isArray(snap.squadOrder)) state.squadOrder = snap.squadOrder.slice();
     if (Array.isArray(snap.inboxOffers)) state.inboxOffers = snap.inboxOffers.map(o => ({ ...o }));
     if (snap.lastOfferRound !== undefined) state.lastOfferRound = Number(snap.lastOfferRound);
+    if (snap.round !== undefined) state.round = Number(snap.round) || 0;
 
     if (Array.isArray(snap.players)) {
       if (snap.full) {
@@ -448,6 +453,11 @@
 
     setBudget(snap.budget ?? getBudget());
 
+    // postup ligy, zmluvy, pohár a história z Updatu 5 (staré savy bez týchto dát začnú ligu odznova)
+    try {
+      if (window.FM5 && typeof window.FM5.applySnapshot === 'function') window.FM5.applySnapshot(snap.u5 || null);
+    } catch (e) {}
+
     const fsel = document.getElementById('formation');
     if (fsel && state.formation) fsel.value = state.formation;
 
@@ -461,10 +471,10 @@
   }
 
   window.u2SaveSlot = function (slotIdx) {
-    if (!currentUser) return;
+    if (!currentUser || !(slotIdx >= 0 && slotIdx <= 2)) return;
     const savesMap = getSavesMap();
     const userKey = normKey(currentUser);
-    if (!savesMap[userKey]) savesMap[userKey] = [null, null, null];
+    if (!savesMap[userKey]) savesMap[userKey] = [null, null, null, null];
     const snap = buildSaveSnapshot();
     if (!snap) {
       setFeedback('Najprv začni kariéru, potom ju môžeš uložiť.');
@@ -494,6 +504,77 @@
     window.u2ClosePanel();
   };
 
+  // Automatický save (4. slot účtu) – zapisuje ho Update 5 po každom kole
+  window.u2AutoSave = function () {
+    if (!currentUser) return false;
+    const snap = buildSaveSnapshot();
+    if (!snap) return false;
+    const savesMap = getSavesMap();
+    const userKey = normKey(currentUser);
+    if (!Array.isArray(savesMap[userKey])) savesMap[userKey] = [null, null, null, null];
+    while (savesMap[userKey].length < 4) savesMap[userKey].push(null);
+    savesMap[userKey][3] = snap;
+    return setSavesMap(savesMap);
+  };
+
+  function getAutoSnap() {
+    if (!currentUser) return null;
+    const arr = getSavesMap()[normKey(currentUser)];
+    return Array.isArray(arr) && arr[3] ? arr[3] : null;
+  }
+
+  // Pokračovať v poslednej hre: vytvorí kariéru za uložený klub a načíta automatický save
+  window.u2ContinueAuto = function () {
+    const snap = getAutoSnap();
+    if (!snap) { setFeedback('Automatický save nebol nájdený.'); return; }
+    if (typeof state !== 'undefined' && state) {
+      applySaveSnapshot(snap);
+      setFeedback('Načítaný automatický save (' + (snap.club || 'Klub') + ').');
+      window.u2ClosePanel();
+      return;
+    }
+    const byId = id => document.getElementById(id);
+    const parts = String(snap.coach || 'Tréner').trim().split(/\s+/);
+    if (byId('coach')) byId('coach').value = parts[0] || 'Tréner';
+    if (byId('surname')) byId('surname').value = parts.slice(1).join(' ') || 'Manažér';
+    const lg = byId('league');
+    if (lg) {
+      lg.value = snap.league;
+      if (typeof window.updateClubs === 'function') { try { window.updateClubs(); } catch (e) {} }
+    }
+    const cl = byId('club');
+    if (cl) cl.value = snap.club;
+    if (typeof window.startCareer === 'function') window.startCareer();
+    if (typeof state === 'undefined' || !state) {
+      setFeedback('Kariéru sa nepodarilo spustiť – klub z uloženej hry nie je v databáze.');
+      return;
+    }
+    applySaveSnapshot(snap);
+    setFeedback('Načítaný automatický save (' + (snap.club || 'Klub') + ').');
+  };
+
+  function refreshContinueButton() {
+    const setup = document.getElementById('setup');
+    let btn = document.getElementById('u2-continue-btn');
+    const snap = getAutoSnap();
+    const visible = setup && !setup.classList.contains('hidden') && snap && (typeof state === 'undefined' || !state);
+    if (!visible) {
+      if (btn) btn.style.display = 'none';
+      return;
+    }
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.id = 'u2-continue-btn';
+      btn.type = 'button';
+      btn.style.cssText = 'width:100%;padding:12px;margin:8px 0;background:#2a5db0;color:#fff;font-weight:800;font-size:15px;border:none;border-radius:10px;cursor:pointer;';
+      btn.addEventListener('click', () => window.u2ContinueAuto());
+      setup.insertBefore(btn, setup.firstChild);
+    }
+    btn.textContent = '▶ Pokračovať v poslednej hre: ' + (snap.club || 'Klub') + ' (' + (snap.savedAt || '') + ')';
+    btn.style.display = 'block';
+  }
+  setInterval(refreshContinueButton, 1200);
+
   window.u2DeleteSlot = function (slotIdx) {
     if (!currentUser) return;
     const savesMap = getSavesMap();
@@ -521,7 +602,8 @@
       pos: pick.pos,
       ovr: pick.ovr,
       club,
-      status: 'pending'
+      status: 'pending',
+      round: Number(round) || 0
     };
 
     if (pick.transferStatus === 'loan') {
@@ -536,31 +618,62 @@
     return true;
   }
 
+  function currentRound() {
+    if (typeof state === 'undefined' || !state) return 0;
+    return Number(state.round ?? state.matchday ?? state.week ?? 0) || 0;
+  }
+
+  function windowOpenNow() {
+    try {
+      if (window.FM5 && typeof window.FM5.windowOpen === 'function') return !!window.FM5.windowOpen();
+    } catch (e) {}
+    return true;
+  }
+
+  // Staré ponuky po 3 kolách vypršia
+  function expireOffers(round) {
+    if (!Array.isArray(state.inboxOffers)) return;
+    state.inboxOffers.forEach(o => {
+      if (o.status === 'pending' && Number.isFinite(Number(o.round)) && round - Number(o.round) > 3) {
+        o.status = 'expired';
+      }
+    });
+    if (state.inboxOffers.length > 40) state.inboxOffers.length = 40;
+  }
+
   function generateOffersIfNeeded(forcePlayer) {
     hydrateState();
     if (typeof state === 'undefined' || !state) return;
-    const round = Number(state.round ?? state.matchday ?? state.week ?? 0);
+    const round = currentRound();
 
     if (forcePlayer) {
-      if (forcePlayer.transferStatus === 'listed' || forcePlayer.transferStatus === 'loan') {
+      if (windowOpenNow() && (forcePlayer.transferStatus === 'listed' || forcePlayer.transferStatus === 'loan')) {
         makeOffer(forcePlayer, round);
       }
-      state.lastOfferRound = round;
       return;
     }
 
-    if (state.lastOfferRound === round && state.inboxOffers.length > 0) return;
+    expireOffers(round);
+    if (Number(state.lastOfferRound) === round) return;
+    state.lastOfferRound = round;
+    if (!windowOpenNow()) return;
 
     const eligible = getMyPlayers().filter(p => p.transferStatus === 'listed' || p.transferStatus === 'loan');
-    if (!eligible.length) {
-      state.lastOfferRound = round;
-      return;
-    }
+    if (!eligible.length) return;
 
-    const pick = eligible[Math.floor(Math.random() * eligible.length)];
-    makeOffer(pick, round);
-    state.lastOfferRound = round;
+    // každé kolo je šanca na novú ponuku (nie viac ako 1 naraz)
+    if (Math.random() < 0.55) {
+      const pick = eligible[Math.floor(Math.random() * eligible.length)];
+      makeOffer(pick, round);
+    }
   }
+
+  window.u2GenerateOffers = function () {
+    try { generateOffersIfNeeded(); } catch (e) {}
+    if (activeView === 'inbox') renderPanelContent();
+  };
+
+  window.u2CurrentUser = function () { return currentUser; };
 
   window.u2SetStatus = function (playerId, status) {
     hydrateState();
@@ -583,6 +696,18 @@
     if (!offer || offer.status !== 'pending') return;
 
     const player = state.players.find(x => String(x.id) === String(offer.playerId));
+
+    if (accept && !windowOpenNow()) {
+      setFeedback('Prestupové okno je zatvorené – ponuku môžeš prijať, až keď sa otvorí (leto / január).');
+      renderPanelContent();
+      return;
+    }
+    if (accept && player && String(player.club) !== String(state.club)) {
+      offer.status = 'expired';
+      setFeedback('Hráč ' + offer.playerName + ' už nie je v tvojom klube – ponuka vypršala.');
+      renderPanelContent();
+      return;
+    }
 
     if (accept) {
       offer.status = 'accepted';
@@ -628,6 +753,7 @@
         el === topBar ||
         el === fbBar ||
         el.id === 'u2-auth-overlay' ||
+        (el.id && el.id.indexOf('u5-') === 0) ||
         el.tagName === 'SCRIPT' ||
         el.tagName === 'STYLE'
       ) {
@@ -787,6 +913,11 @@
               '</div>'
             );
           }).join('') +
+          (slots[3]
+            ? '<div class="u2-item"><div class="u2-item-main"><b>Auto save</b> <span class="u2-pot">' + esc(slots[3].club) + '</span>' +
+                '<div class="u2-sub">Uložené: ' + esc(slots[3].savedAt) + ' • Rozpočet: ' + esc(formatMoney(slots[3].budget)) + ' (ukladá sa po každom kole)</div></div>' +
+                '<div class="u2-item-btns"><button type="button" class="u2-act on" onclick="u2LoadSlot(3)">Načítať</button></div></div>'
+            : '') +
         '</div>';
     }
   }
@@ -940,7 +1071,13 @@
       if (tr.dataset.u2SquadReady === '1') return;
       const firstCell = tr.querySelector('td');
       const nm = firstCell ? firstCell.textContent.trim() : '';
-      const p = myPlayers.find(pl => pl.name === nm);
+      const cells = tr.querySelectorAll('td');
+      let cands = myPlayers.filter(pl => pl.name === nm);
+      if (cands.length > 1 && cells.length >= 4) {
+        const byPos = cands.filter(pl => String(pl.pos) === cells[1].textContent.trim() && String(pl.ovr) === cells[3].textContent.trim());
+        if (byPos.length) cands = byPos;
+      }
+      const p = cands[0];
       if (!p) return;
 
       tr.dataset.u2SquadReady = '1';
@@ -951,6 +1088,12 @@
         ' • ALT: ' + (p.alt || '—') +
         ' • AST ' + p.assists +
         ' • AVG ' + Number(p.avgRating || 6.7).toFixed(1);
+      try {
+        if (window.FM5 && typeof window.FM5.playerInfo === 'function') {
+          const extra = window.FM5.playerInfo(p);
+          if (extra) badge.textContent += ' • ' + extra;
+        }
+      } catch (e) {}
 
       const cell = tr.querySelector('td:last-child') || tr;
       cell.appendChild(badge);
