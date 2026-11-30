@@ -1,17 +1,18 @@
-/* FOOTBALL MANAGER 2026/27 – UPDATE 5 (upgrade5.js)
+/* FOOTBALL MANAGER 2026/27 – UPDATE 5 (upgrade5.js) + háčiky pre UPDATE 6 (upgrade6.js)
    Tento súbor NAHRÁDZA upgrade4.js (a tým aj upgrade3.js). V index.html nechaj len:
      upgrade.js, upgrade2.js, upgrade5.js   (v tomto poradí)
 
    NOVÉ:  disciplína (žlté/červené karty, tresty), zmluvy a platy, prestupové okno, pravidelné ponuky podľa kola,
           odmeny a tresty za cieľ sezóny + dôvera vedenia, pohár, reálny kalendár s dátumami, správy a história,
           jeden spoločný save (liga + zmluvy + pohár + história sú aj v savoch z upgrade2.js).
+   UPDATE 6: tento súbor obsahuje len malé „háčiky“ (registerExt, FM5.core) pre upgrade6.js, všetko ostatné je pôvodné.
    OPRAVY: okno sa neskrýva pri paneli Správy/Savy, tréning z karty Tréning sa prepája s hrou, hodnotenia hráčov (AVG),
           autosave je podľa účtu aj klubu, správne počítanie klubov ligy, zranenia aj tresty platia pre všetky kluby.
 */
 (function () {
   'use strict';
 
-  const VERSION = 5;
+  const VERSION = 5; // formát savu ostáva 5 (Update 6 dopĺňa dáta v poli ext)
   const HALF_SEC = 60;
   const MAX_SUBS = 5;
   const SAVE_PREFIX = 'fm26_u5_save_v1|';
@@ -75,6 +76,46 @@
   let rosterCache = { time: 0, pool: null, len: -1, map: null };
   let clubLeagueCache = null;
   let loadedKey = '';
+
+  // ---------- ROZŠÍRENIA (upgrade6.js) ----------
+  const exts = [];
+  let fitHook = null;
+  let trainingHandler = null;
+
+  function runExt(name) {
+    const args = Array.prototype.slice.call(arguments, 1);
+    const out = [];
+    exts.forEach(function (e) {
+      if (e && typeof e[name] === 'function') {
+        try {
+          const r = e[name].apply(e, args);
+          if (r !== undefined && r !== null && r !== '' && r !== false) out.push(r);
+        } catch (err) {
+          try { console.error('FM5 ext ' + e.name + '.' + name, err); } catch (x) {}
+        }
+      }
+    });
+    return out;
+  }
+
+  function extSum(name) {
+    const out = runExt.apply(null, arguments);
+    let t = 0;
+    out.forEach(function (v) { if (Number.isFinite(Number(v))) t += Number(v); });
+    return t;
+  }
+
+  function extMods(myClub, oppClub, myStr, oppStr) {
+    const base = { fat: 1, shift: 0, goal: 1 };
+    runExt('matchMods', myClub, oppClub, myStr, oppStr).forEach(function (r) {
+      if (r && typeof r === 'object') {
+        if (Number.isFinite(r.fat)) base.fat *= r.fat;
+        if (Number.isFinite(r.shift)) base.shift += r.shift;
+        if (Number.isFinite(r.goal)) base.goal *= r.goal;
+      }
+    });
+    return base;
+  }
 
   function blankMatch() {
     return {
@@ -281,6 +322,12 @@
 
   function fitPenalty(player, role) {
     if (!player) return 0;
+    if (fitHook) {
+      try {
+        const hv = fitHook(player, role);
+        if (Number.isFinite(hv)) return hv;
+      } catch (e) {}
+    }
     const target = normPos(role);
     const list = [player.pos].concat(String(player.alt || '').split(/[,;/|]+/)).map(normPos).filter(Boolean);
     if (list.includes(target)) return 0;
@@ -547,7 +594,8 @@
       if (clubName === m.home) redPen = 3.5 * m.reds.home;
       else if (clubName === m.away) redPen = 3.5 * m.reds.away;
     }
-    return Number(clamp(base + bonus - fatPen - posPen - redPen, 52, 93).toFixed(1));
+    const extMod = mine ? extSum('strengthMod', clubName) : 0;
+    return Number(clamp(base + bonus + extMod - fatPen - posPen - redPen, 52, 93).toFixed(1));
   }
 
   // ---------- LIGA, KLUBY, ROZPIS ----------
@@ -910,9 +958,18 @@
   }
 
   function countGoal(club) {
-    const scorer = pickFromXI(club, 'attack', null);
-    const assister = Math.random() < 0.72 ? pickFromXI(club, 'attack', scorer ? scorer.id : null) : null;
+    let scorer = pickFromXI(club, 'attack', null);
+    let assister = Math.random() < 0.72 ? pickFromXI(club, 'attack', scorer ? scorer.id : null) : null;
+    let kind = '';
     const mine = club === getCurrentClub() && m && !m.logged && !m.bye && m.sec > 0;
+    if (mine && exts.length) {
+      const sp = runExt('setPiece', club)[0];
+      if (sp && sp.scorer && !(m.sentOff && m.sentOff[sp.scorer.id])) {
+        scorer = sp.scorer;
+        assister = sp.assister && !(m.sentOff && m.sentOff[sp.assister.id]) ? sp.assister : null;
+        kind = sp.kind || '';
+      }
+    }
     if (scorer) {
       scorer.goals = num(scorer.goals) + 1;
       if (mine) m.pg[scorer.id] = (m.pg[scorer.id] || 0) + 1;
@@ -922,7 +979,7 @@
       assister.assists = num(assister.assists) + 1;
       if (mine) m.pa[assister.id] = (m.pa[assister.id] || 0) + 1;
     }
-    return { scorer: scorer, assister: assister };
+    return { scorer: scorer, assister: assister, kind: kind };
   }
 
   function countAppearances(club) {
@@ -1169,10 +1226,12 @@
       p.avgRating = Number((p.ratingSum / Math.max(1, num(p.apps))).toFixed(2));
       p.form = clamp(Math.round((num(p.form) || 75) + (r - 6.7) * 2.5), 40, 99);
       if (!best || r > best.r) best = { p: p, r: r };
+      runExt('onPlayerMatch', p, r, { res: res, sentOff: !!m.sentOff[p.id], goals: m.pg[p.id] || 0, assists: m.pa[p.id] || 0, kind: m.kind });
     });
     countAppearances(opp);
     aiMatchExtras(opp);
     if (best) addNews('match', 'Hráč zápasu: ' + best.p.name + ' (' + best.r.toFixed(1) + ').');
+    runExt('onMatchEnd', { res: res, myGoals: myGoals, oppGoals: oppGoals, opp: opp, played: Object.assign({}, m.played || {}), best: best ? { id: best.p.id, r: best.r } : null, kind: m.kind, home: amHome, formation: (typeof state !== 'undefined' && state) ? state.formation : '' });
 
     return { res: res, gate: amHome ? 450000 + Math.round(getClubStrength(myClub) * 8000) : 0, myGoals: myGoals, oppGoals: oppGoals, opp: opp };
   }
@@ -1267,7 +1326,9 @@
 
     const myClub = getCurrentClub();
     const activeMent = effectiveMentality(myClub);
-    const fatMult = activeMent === 'attacking' ? 1.18 : activeMent === 'defensive' ? 0.88 : 1.0;
+    const oppClubName = m.home === myClub ? m.away : m.home;
+    const em = extMods(myClub, oppClubName, m.home === myClub ? m.homeStr : m.awayStr, m.home === myClub ? m.awayStr : m.homeStr);
+    const fatMult = (activeMent === 'attacking' ? 1.18 : activeMent === 'defensive' ? 0.88 : 1.0) * em.fat;
 
     getXI(myClub).forEach(function (p) {
       setFatigue(p.id, getFatigue(p.id) + FAT_PER_SEC * fatMult);
@@ -1276,8 +1337,8 @@
     m.homeStr = getClubStrength(m.home);
     m.awayStr = getClubStrength(m.away);
 
-    const shareShift = activeMent === 'attacking' ? 0.08 : activeMent === 'defensive' ? -0.07 : 0;
-    const goalMult = activeMent === 'attacking' ? 1.2 : activeMent === 'defensive' ? 0.84 : 1.0;
+    const shareShift = (activeMent === 'attacking' ? 0.08 : activeMent === 'defensive' ? -0.07 : 0) + em.shift;
+    const goalMult = (activeMent === 'attacking' ? 1.2 : activeMent === 'defensive' ? 0.84 : 1.0) * em.goal;
     const diff = (m.homeStr + 1.0) - m.awayStr;
     const homeGoalShare = clamp(0.5 + diff * 0.035 + (m.home === myClub ? shareShift : -shareShift), 0.15, 0.85);
 
@@ -1297,7 +1358,7 @@
       if (homeGoal) m.hg += 1; else m.ag += 1;
       const g = countGoal(club);
       addEvent(
-        'GÓL! ' + (g.scorer ? g.scorer.name : club) + ' (' + club + ')' +
+        'GÓL! ' + (g.scorer ? g.scorer.name : club) + ' (' + club + ')' + (g.kind ? ' [' + g.kind + ']' : '') +
         (g.assister ? ' • Asistencia: ' + g.assister.name : '') +
         ' [' + m.hg + ':' + m.ag + ']'
       );
@@ -1359,6 +1420,8 @@
         markPlayed();
         refreshParentUi();
       }
+    } else if (r < (t += 0.0012)) {
+      awardPenalty(homeGoalShare);
     }
 
     if (m.sec >= HALF_SEC + m.extra) {
@@ -1372,6 +1435,28 @@
         addEvent('Koniec zápasu: ' + m.home + ' ' + m.hg + ':' + m.ag + ' ' + m.away + '.');
         applyMatchResult();
       }
+    }
+  }
+
+  // Pokutový kop počas zápasu (exekútora určuje upgrade6.js, inak najlepší strelec z jedenástky)
+  function awardPenalty(homeGoalShare) {
+    const club = Math.random() < homeGoalShare ? m.home : m.away;
+    let taker = null;
+    if (club === getCurrentClub()) {
+      const t = runExt('penaltyTaker', club)[0];
+      if (t && !(m.sentOff && m.sentOff[t.id])) taker = t;
+    }
+    if (!taker) taker = pickFromXI(club, 'attack', null);
+    if (!taker) return;
+    const chance = clamp(0.74 + (num(taker.ovr) - 72) * 0.004, 0.55, 0.9);
+    addEvent('PENALTA pre ' + club + '! K lopte ide ' + taker.name + '.');
+    if (Math.random() < chance) {
+      if (club === m.home) m.hg += 1; else m.ag += 1;
+      taker.goals = num(taker.goals) + 1;
+      if (club === getCurrentClub() && m.pg) m.pg[taker.id] = (m.pg[taker.id] || 0) + 1;
+      addEvent('GÓL z pokutového kopu! ' + taker.name + ' (' + club + ') [' + m.hg + ':' + m.ag + ']');
+    } else {
+      addEvent('Penalta nepremenená! ' + taker.name + ' zlyhal (' + club + ').');
     }
   }
 
@@ -1444,6 +1529,8 @@
       goalText + rewardTxt + ' Pohár: ' + cupResultText() + '. Najlepší strelec: ' + topScorerText() +
       '. Teraz je letné prestupové okno – vybavíš zmluvy a prestupy. Nová sezóna začne po kliknutí na „Ďalší deň".';
     seasonEndPending = true;
+    const extSeason = runExt('onSeasonEnd', { pos: pos, total: total, ok: ok, champ: champ, row: row });
+    if (extSeason.length) seasonNote += ' ' + extSeason.join(' ');
     dayNote = seasonNote;
 
     history.unshift({
@@ -1539,6 +1626,7 @@
 
   function rolloverSeason() {
     const me = getCurrentClub();
+    runExt('beforeRollover');
     processExpiringContracts();
     returnLoans();
     refillAiClubs();
@@ -1586,6 +1674,7 @@
     addNews('info', 'Začala sezóna ' + seasonLabel(seasonNo) + '.');
     invalidateCaches();
     ensureAllContracts();
+    runExt('onRollover');
   }
 
   // ---------- AUTOSAVE (cez upgrade2.js) ----------
@@ -1649,6 +1738,7 @@
     resetArmed = false;
     subsUsed = 0;
     m = blankMatch();
+    runExt('reset');
   }
 
   function getSnapshot() {
@@ -1699,8 +1789,19 @@
       trainedDay: trainedDay,
       match: m.logged ? { kind: m.kind, home: m.home, away: m.away, hg: m.hg, ag: m.ag, bye: !!m.bye, pen: m.pen } : null,
       stats: stats,
-      ovrs: ovrs
+      ovrs: ovrs,
+      ext: collectExt()
     };
+  }
+
+  function collectExt() {
+    const out = {};
+    exts.forEach(function (e) {
+      if (e && e.name && typeof e.get === 'function') {
+        try { out[e.name] = e.get(); } catch (err) {}
+      }
+    });
+    return out;
   }
 
   function objOr(v) { return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; }
@@ -1732,7 +1833,7 @@
     seasonGoal = ['top_half', 'europe', 'title'].includes(d.seasonGoal) ? d.seasonGoal : 'top_half';
     seasonEndPending = !!d.seasonEndPending;
     seasonNote = d.seasonNote || '';
-    trainingFocus = ['attack', 'defense', 'fitness', 'recovery', 'balanced'].includes(d.trainingFocus) ? d.trainingFocus : 'balanced';
+    trainingFocus = ['attack', 'defense', 'fitness', 'recovery', 'balanced', 'tactics'].includes(d.trainingFocus) ? d.trainingFocus : 'balanced';
     matchMentality = ['defensive', 'balanced', 'attacking'].includes(d.matchMentality) ? d.matchMentality : 'balanced';
     autoPushLate = d.autoPushLate !== undefined ? !!d.autoPushLate : true;
     standingsKey = d.standingsKey || '';
@@ -1773,6 +1874,13 @@
     Object.keys(d.ovrs || {}).forEach(function (id) {
       const p = byId.get(id);
       if (p && Number(d.ovrs[id]) > 0) p.ovr = Number(d.ovrs[id]);
+    });
+
+    const extData = objOr(d.ext);
+    exts.forEach(function (e) {
+      if (e && e.name && typeof e.set === 'function') {
+        try { e.set(extData[e.name] === undefined ? null : extData[e.name]); } catch (err) { try { console.error(err); } catch (x) {} }
+      }
     });
 
     if (d.match && d.match.home !== undefined) {
@@ -1822,6 +1930,12 @@
   // ---------- TRÉNING ----------
 
   function trainingDay() {
+    if (trainingHandler) {
+      try {
+        const hn = trainingHandler({ focus: trainingFocus, day: dayNum, season: seasonNo });
+        if (typeof hn === 'string') return hn;
+      } catch (err) { try { console.error('FM5 trainingHandler', err); } catch (x) {} }
+    }
     const myClub = getCurrentClub();
     const roster = getClubRoster(myClub);
     const fatDelta = trainingFocus === 'fitness' ? 2 : trainingFocus === 'recovery' ? -12 : trainingFocus === 'balanced' ? 5 : 6;
@@ -1899,7 +2013,7 @@
   };
 
   window.u5SetTrainingFocus = function (focus) {
-    if (!['attack', 'defense', 'fitness', 'recovery', 'balanced'].includes(focus)) return;
+    if (!['attack', 'defense', 'fitness', 'recovery', 'balanced', 'tactics'].includes(focus)) return;
     trainingFocus = focus;
     scheduleAutoSave();
     drawBox(true);
@@ -1988,6 +2102,8 @@
       screen = m.bye ? 'hub' : 'match';
     }
 
+    const extDay = runExt('onDay', { kind: kind, dayNum: dayNum, seasonNo: seasonNo, roundIdx: roundIdx });
+    if (extDay.length) dayNote += ' ' + extDay.join(' ');
     if (lineupNote) {
       dayNote += ' ' + lineupNote;
       lineupNote = '';
@@ -2317,6 +2433,7 @@
           '<option value="defense"' + (trainingFocus === 'defense' ? ' selected' : '') + '>Defenzíva (rast obrancov a GK)</option>' +
           '<option value="fitness"' + (trainingFocus === 'fitness' ? ' selected' : '') + '>Kondícia (menšia únava)</option>' +
           '<option value="recovery"' + (trainingFocus === 'recovery' ? ' selected' : '') + '>Regenerácia (-12% únava)</option>' +
+          '<option value="tactics"' + (trainingFocus === 'tactics' ? ' selected' : '') + '>Taktika (zohratosť tímu)</option>' +
         '</select>' +
       '</div>' +
       '<div class="u5-sec"><b>Najbližšie udalosti:</b>' +
@@ -2713,7 +2830,7 @@
     box.style.display = 'block';
 
     const header =
-      '<div class="u5-head"><div><b>FM 26/27 • Update 5</b><div class="u5-dim">' + esc(seasonLabel(seasonNo)) + ' • ' + esc(fmtDate(dayDate(dayNum, seasonNo))) + ' • Deň ' + dayNum + ' (' + esc(getDayType(dayNum)) + ')</div></div>' +
+      '<div class="u5-head"><div><b>FM 26/27 • Update 6</b><div class="u5-dim">' + esc(seasonLabel(seasonNo)) + ' • ' + esc(fmtDate(dayDate(dayNum, seasonNo))) + ' • Deň ' + dayNum + ' (' + esc(getDayType(dayNum)) + ')</div></div>' +
         '<button type="button" class="u5-btn" onclick="u5ToggleOpen()">Skryť</button></div>' +
       '<div class="u5-nav">' + SCREENS.map(function (s) {
         return '<button type="button" class="u5-btn nav' + (screen === s[0] ? ' on' : '') + '" onclick="u5GoScreen(\'' + s[0] + '\')">' + s[1] + '</button>';
@@ -2821,8 +2938,53 @@
 
   // ---------- VEREJNÉ API (pre upgrade2.js) ----------
 
+  const core = {
+    num: num, clamp: clamp, esc: esc, money: money, hashId: hashId,
+    hasState: hasState, sync: syncClub, me: getCurrentClub, league: getCurrentLeague,
+    pool: getPlayersPool, myRoster: myRoster, clubRoster: getClubRoster, find: findPlayer,
+    season: function () { return seasonNo; }, day: function () { return dayNum; },
+    dayAbs: function () { return (seasonNo - 1) * 400 + dayNum; },
+    roundIdx: function () { return roundIdx; }, scheduleLen: function () { return schedule.length; },
+    seasonEndPending: function () { return seasonEndPending; },
+    table: function () { try { return sortedTable(); } catch (e) { return []; } },
+    standingsClubs: function () { return leagueStandings.map(function (r) { return r.club; }); },
+    cup: function () { return cup; }, cupRoundName: cupRoundName,
+    windowOpen: isWindowOpen, windowHint: windowHint, windowText: windowText,
+    budget: getBudgetVal, change: changeBudget,
+    news: addNews, toast: toast, redraw: function () { drawBox(true); }, save: scheduleAutoSave,
+    refreshUi: refreshParentUi, invalidate: invalidateCaches,
+    wageFor: wageFor, contract: ensureContract, setContract: function (id, c) { contractMap[id] = { end: num(c.end), wage: num(c.wage) }; },
+    delContract: function (id) { delete contractMap[id]; }, contractLabel: contractLabel, seasonLabel: seasonLabel,
+    fatigue: getFatigue, setFatigue: setFatigue,
+    injured: isInjured, banned: isBanned, unavailable: isUnavailable, leftInjured: leftInjured, leftBan: leftBan,
+    setInjury: function (id, games) { injuredMap[id] = Math.max(num(injuredMap[id]), games); },
+    injuryGames: injuryGames,
+    yellows: function (id) { return num(yellowMap[id]); }, reds: function (id) { return num(redMap[id]); },
+    cleanSheets: function (id) { return num(cleanSheetsMap[id]); },
+    normPos: normPos, posGroup: posGroup, strength: getClubStrength,
+    trust: function () { return boardTrust; }, addTrust: function (d) { boardTrust = clamp(boardTrust + num(d), 0, 100); },
+    finAdd: function (key, amount) { fin[key] = num(fin[key]) + num(amount); },
+    fin: function () { return fin; },
+    goal: function () { return seasonGoal; },
+    focus: function () { return trainingFocus; }, setFocus: function (f) { trainingFocus = f; },
+    xi: getXI, slots: getLineupSlots, fixLineup: fixLineup,
+    playOther: playOther, roles: getRoles, FREE: FREE_CLUB, MAX: MAX_SQUAD, MIN: MIN_SQUAD,
+    matchLive: function () { return !!(m && !m.logged && !m.bye && m.sec > 0); },
+    teamBonus: function (c, d) { teamBonus[c] = Number(clamp((teamBonus[c] || 0) + d, -3, 3.5).toFixed(2)); },
+    userKey: getUserKey, dayNote: function (t) { dayNote = String(t); },
+    renewCost: renewCost
+  };
+
   window.FM5 = {
     version: VERSION,
+    core: core,
+    registerExt: function (ext) {
+      if (!ext || !ext.name) return;
+      const i = exts.findIndex(function (e) { return e.name === ext.name; });
+      if (i >= 0) exts[i] = ext; else exts.push(ext);
+    },
+    setFitHook: function (fn) { fitHook = typeof fn === 'function' ? fn : null; },
+    setTrainingHandler: function (fn) { trainingHandler = typeof fn === 'function' ? fn : null; },
     getSnapshot: getSnapshot,
     applySnapshot: applySnapshot,
     windowOpen: isWindowOpen,
