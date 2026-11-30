@@ -755,6 +755,7 @@
         el.id === 'u2-auth-overlay' ||
         (el.id && el.id.indexOf('u5-') === 0) ||
         (el.id && el.id.indexOf('u6-') === 0) ||
+        (el.id && el.id.indexOf('u7-') === 0) ||
         el.tagName === 'SCRIPT' ||
         el.tagName === 'STYLE'
       ) {
