@@ -1,6 +1,7 @@
 /* FOOTBALL MANAGER 2026/27 – UPDATE 3 (upgrade3.js)
-   Napojené na state a database v index.html bez úpravy index.html.
-   Funguje pre hocijaký zvolený klub z 5 líg (Premier League, La Liga, Serie A, Bundesliga, Ligue 1).
+   - Reálne kluby zo zvolenej ligy (žiadne Opponent FC)
+   - Dynamická sila tímov podľa kádra + forma zo sezóny
+   - Realistickejšie tempo gólov a udalostí počas 2x60s polčasov
 */
 (function () {
   'use strict';
@@ -15,6 +16,7 @@
   let dayNote = 'Pripravený kalendár.';
   let timerId = null;
   let leagueStandings = [];
+  let teamDynamicBonus = {};
   let fatigueMap = {};
   let assistsMap = {};
   let yellowMap = {};
@@ -24,8 +26,6 @@
   let m = {
     home: '',
     away: '',
-    homeLeague: '',
-    awayLeague: '',
     homeStr: 78,
     awayStr: 78,
     hg: 0,
@@ -66,26 +66,55 @@
     return getPlayersPool().filter(function (p) { return p.club === clubName; });
   }
 
+  function estimateFallbackClubStrength(clubName, leagueName) {
+    const n = String(clubName || '').toLowerCase();
+    if (/barcelona|real madrid|manchester city|liverpool|arsenal|bayern|psg|paris saint|inter/.test(n)) return 86.5;
+    if (/atlético|atletico|chelsea|tottenham|newcastle|aston villa|dortmund|leverkusen|rb leipzig|napoli|milan|juventus|atalanta|monaco|marseille/.test(n)) return 82.0;
+    if (/real sociedad|athletic|betis|villarreal|brighton|west ham|brentford|fulham|stuttgart|frankfurt|hoffenheim|roma|lazio|fiorentina|bologna|nice|lille|lyon/.test(n)) return 78.5;
+    if (/alavés|alaves|getafe|osasuna|celta|valencia|girona|las palmas|mallorca|rayo|everton|bournemouth|wolves|crystal palace|ipswich|leicester|augsburg|mainz|freiburg|werder|union|bochum|genoa|parma|como|verona|udinese|cagliari|empoli|venezia|monza|torino|lecce|reims|toulouse|nantes|strasbourg|montpellier|auxerre|angers|havre/.test(n)) return 74.5;
+    return leagueName === 'Premier League' ? 77.5 : 75.5;
+  }
+
   function getClubStrength(clubName) {
     const list = getClubPlayers(clubName);
-    if (!list.length) return 75;
-    const top = list.slice().sort(function (a, b) { return (Number(b.ovr) || 70) - (Number(a.ovr) || 70); }).slice(0, 11);
-    const avg = top.reduce(function (sum, p) { return sum + (Number(p.ovr) || 70); }, 0) / top.length;
-    return Number(avg.toFixed(1));
+    let base = 76.0;
+    if (list.length >= 6) {
+      const top = list
+        .slice()
+        .sort(function (a, b) { return (Number(b.ovr) || 70) - (Number(a.ovr) || 70); })
+        .slice(0, 11);
+      const avg = top.reduce(function (sum, p) { return sum + (Number(p.ovr) || 70); }, 0) / top.length;
+      base = avg;
+    } else {
+      base = estimateFallbackClubStrength(clubName, getSelectedLeague());
+    }
+    const dyn = Number(teamDynamicBonus[clubName] || 0);
+    return Number(Math.max(62, Math.min(94, base + dyn)).toFixed(1));
   }
 
   function ensureStandings() {
     const pool = getPlayersPool();
     const myLeague = getSelectedLeague();
-    const clubs = Array.from(new Set(
+    let clubs = Array.from(new Set(
       pool
         .filter(function (p) { return !myLeague || p.league === myLeague; })
         .map(function (p) { return p.club; })
         .filter(Boolean)
     ));
 
-    if (clubs.length < 2) {
-      Array.from(new Set(pool.map(function (p) { return p.club; }).filter(Boolean))).forEach(function (c) {
+    const myClub = getSelectedClub();
+    if (myClub && !clubs.includes(myClub)) clubs.unshift(myClub);
+
+    if (clubs.length < 4) {
+      const defaultsByLeague = {
+        'La Liga': ['FC Barcelona', 'Real Madrid', 'Atlético Madrid', 'Real Sociedad', 'Athletic Club', 'Real Betis', 'Villarreal', 'Girona', 'Valencia', 'Deportivo Alavés'],
+        'Premier League': ['Manchester City', 'Arsenal', 'Liverpool', 'Chelsea', 'Aston Villa', 'Tottenham Hotspur', 'Newcastle United', 'Brighton', 'West Ham United', 'Everton'],
+        'Serie A': ['Inter', 'AC Milan', 'Juventus', 'Napoli', 'Atalanta', 'AS Roma', 'Lazio', 'Fiorentina', 'Bologna', 'Torino'],
+        'Bundesliga': ['FC Bayern München', 'Bayer 04 Leverkusen', 'Borussia Dortmund', 'RB Leipzig', 'VfB Stuttgart', 'Eintracht Frankfurt', 'SC Freiburg', 'TSG Hoffenheim', 'SV Werder Bremen', 'FC Augsburg'],
+        'Ligue 1': ['Paris Saint-Germain', 'AS Monaco', 'Olympique de Marseille', 'LOSC Lille', 'Olympique Lyonnais', 'OGC Nice', 'RC Lens', 'Stade Rennais', 'RC Strasbourg', 'Toulouse FC']
+      };
+      const extra = defaultsByLeague[myLeague] || defaultsByLeague['La Liga'];
+      extra.forEach(function (c) {
         if (!clubs.includes(c)) clubs.push(c);
       });
     }
@@ -94,6 +123,9 @@
     leagueStandings.forEach(function (r) { existingByName[r.club] = r; });
 
     leagueStandings = clubs.map(function (c) {
+      if (teamDynamicBonus[c] === undefined) {
+        teamDynamicBonus[c] = Number(((Math.random() - 0.5) * 1.6).toFixed(1));
+      }
       return existingByName[c] || {
         club: c,
         p: 0,
@@ -108,9 +140,7 @@
   }
 
   function getFatigue(playerId) {
-    if (fatigueMap[playerId] === undefined) {
-      fatigueMap[playerId] = 8;
-    }
+    if (fatigueMap[playerId] === undefined) fatigueMap[playerId] = 8;
     return fatigueMap[playerId];
   }
 
@@ -145,7 +175,7 @@
     ensureStandings();
     const myClub = getSelectedClub();
     const opponents = leagueStandings.map(function (r) { return r.club; }).filter(function (c) { return c !== myClub; });
-    if (!opponents.length) return 'Opponent FC';
+    if (!opponents.length) return 'Real Madrid';
     return opponents[idx % opponents.length];
   }
 
@@ -223,9 +253,17 @@
       hRow.p += 1;
       hRow.gf += m.hg;
       hRow.ga += m.ag;
-      if (m.hg > m.ag) { hRow.w += 1; hRow.pts += 3; }
-      else if (m.hg === m.ag) { hRow.d += 1; hRow.pts += 1; }
-      else { hRow.l += 1; }
+      if (m.hg > m.ag) {
+        hRow.w += 1; hRow.pts += 3;
+        teamDynamicBonus[m.home] = Number(Math.min(3.5, (teamDynamicBonus[m.home] || 0) + 0.4).toFixed(1));
+        teamDynamicBonus[m.away] = Number(Math.max(-3.5, (teamDynamicBonus[m.away] || 0) - 0.3).toFixed(1));
+      } else if (m.hg === m.ag) {
+        hRow.d += 1; hRow.pts += 1;
+      } else {
+        hRow.l += 1;
+        teamDynamicBonus[m.home] = Number(Math.max(-3.5, (teamDynamicBonus[m.home] || 0) - 0.3).toFixed(1));
+        teamDynamicBonus[m.away] = Number(Math.min(3.5, (teamDynamicBonus[m.away] || 0) + 0.4).toFixed(1));
+      }
     }
 
     if (aRow) {
@@ -238,8 +276,7 @@
     }
 
     const myClub = getSelectedClub();
-    const mySquad = getClubPlayers(myClub);
-    mySquad.forEach(function (p) {
+    getClubPlayers(myClub).forEach(function (p) {
       if (isOnPitch(p)) {
         p.appearances = (Number(p.appearances) || 0) + 1;
         if ((m.home === myClub && m.ag === 0) || (m.away === myClub && m.hg === 0)) {
@@ -261,22 +298,22 @@
     const myClub = getSelectedClub();
     getClubPlayers(myClub).forEach(function (p) {
       if (isOnPitch(p)) {
-        setFatigue(p.id, getFatigue(p.id) + 0.4);
+        setFatigue(p.id, getFatigue(p.id) + 0.35);
       }
     });
 
-    const diff = m.homeStr - m.awayStr;
-    const homeBias = Math.max(0.2, Math.min(0.8, 0.5 + diff * 0.025));
+    const diff = (m.homeStr + 1.2) - m.awayStr;
+    const homeGoalShare = Math.max(0.16, Math.min(0.84, 0.5 + diff * 0.035));
     const r = Math.random();
 
-    if (r < 0.22) {
-      const homeGoal = Math.random() < homeBias;
+    if (r < 0.032) {
+      const homeGoal = Math.random() < homeGoalShare;
       const club = homeGoal ? m.home : m.away;
       if (homeGoal) m.hg += 1;
       else m.ag += 1;
 
       const scorer = pickClubPlayer(club, true, null);
-      const assister = Math.random() < 0.72 ? pickClubPlayer(club, true, scorer ? scorer.id : null) : null;
+      const assister = Math.random() < 0.7 ? pickClubPlayer(club, true, scorer ? scorer.id : null) : null;
 
       if (scorer) scorer.goals = (Number(scorer.goals) || 0) + 1;
       if (assister) assistsMap[assister.id] = (assistsMap[assister.id] || 0) + 1;
@@ -286,27 +323,27 @@
         (assister ? ' • Asistencia: ' + assister.name : '') +
         ' [' + m.hg + ':' + m.ag + ']'
       );
-    } else if (r < 0.29) {
-      const club = Math.random() < 0.5 ? m.home : m.away;
+    } else if (r < 0.055) {
+      const club = Math.random() < homeGoalShare ? m.home : m.away;
+      const pl = pickClubPlayer(club, true, null);
+      addEvent('Šanca! ' + (pl ? pl.name : club) + ' zakončil strelou (' + club + ').');
+    } else if (r < 0.072) {
+      const club = Math.random() < homeGoalShare ? m.home : m.away;
+      addEvent('Rohový kop pre ' + club + '.');
+    } else if (r < 0.086) {
+      const club = Math.random() < (1 - homeGoalShare * 0.3) ? m.home : m.away;
       const pl = pickClubPlayer(club, false, null);
       if (pl) yellowMap[pl.id] = (yellowMap[pl.id] || 0) + 1;
       addEvent('Žltá karta: ' + (pl ? pl.name : club) + ' (' + club + ').');
-    } else if (r < 0.31) {
+    } else if (r < 0.096) {
+      const club = Math.random() < homeGoalShare ? m.home : m.away;
+      const pl = pickClubPlayer(club, true, null);
+      addEvent('Priamy kop z nebezpečnej vzdialenosti (' + club + ').');
+    } else if (r < 0.099) {
       const club = Math.random() < 0.5 ? m.home : m.away;
       const pl = pickClubPlayer(club, false, null);
       if (pl) redMap[pl.id] = (redMap[pl.id] || 0) + 1;
       addEvent('Červená karta: ' + (pl ? pl.name : club) + ' (' + club + ').');
-    } else if (r < 0.43) {
-      const club = Math.random() < homeBias ? m.home : m.away;
-      const pl = pickClubPlayer(club, true, null);
-      addEvent('Veľká šanca! ' + (pl ? pl.name : club) + ' (' + club + ').');
-    } else if (r < 0.54) {
-      const club = Math.random() < homeBias ? m.home : m.away;
-      addEvent('Rohový kop pre ' + club + '.');
-    } else if (r < 0.64) {
-      const club = Math.random() < homeBias ? m.home : m.away;
-      const pl = pickClubPlayer(club, true, null);
-      addEvent('Priamy kop: ' + (pl ? pl.name : club) + ' (' + club + ').');
     }
 
     if (m.sec >= HALF_SEC) {
@@ -328,7 +365,8 @@
     isOpen = !isOpen;
     if (isOpen) {
       ensureStandings();
-      if (!m.home || m.home !== getSelectedClub() && m.away !== getSelectedClub() && !m.running && m.sec === 0 && !m.done) {
+      const myClub = getSelectedClub();
+      if (!m.home || (!m.running && m.sec === 0 && !m.done && m.home !== myClub && m.away !== myClub)) {
         setupNextMatch();
       }
     }
@@ -479,10 +517,10 @@
     return (
       '<div><b>Tabuľka — ' + getSelectedLeague() + '</b></div>' +
       '<table style="width:100%;border-collapse:collapse;margin:6px 0;font-size:12px;">' +
-        '<tr><th>#</th><th>Tím</th><th>Z</th><th>V</th><th>R</th><th>P</th><th>Góly</th><th>Body</th></tr>' +
+        '<tr><th>#</th><th>Tím</th><th>Sila</th><th>Z</th><th>V</th><th>R</th><th>P</th><th>Góly</th><th>Body</th></tr>' +
         sorted.map(function (t, i) {
           const mark = t.club === myClub ? ' style="background:#1c3a2d;font-weight:bold;"' : '';
-          return '<tr' + mark + '><td>' + (i + 1) + '.</td><td>' + t.club + '</td><td>' + t.p + '</td><td>' + t.w + '</td><td>' + t.d + '</td><td>' + t.l + '</td><td>' + t.gf + ':' + t.ga + '</td><td><b>' + t.pts + '</b></td></tr>';
+          return '<tr' + mark + '><td>' + (i + 1) + '.</td><td>' + t.club + '</td><td>' + getClubStrength(t.club) + '</td><td>' + t.p + '</td><td>' + t.w + '</td><td>' + t.d + '</td><td>' + t.l + '</td><td>' + t.gf + ':' + t.ga + '</td><td><b>' + t.pts + '</b></td></tr>';
         }).join('') +
       '</table>' +
       (topScorers.length
@@ -501,7 +539,7 @@
     const kind = getDayType(dayNum);
     const myClub = getSelectedClub();
     return (
-      '<div><b>Vybraný klub:</b> ' + myClub + ' (' + getSelectedLeague() + ')</div>' +
+      '<div><b>Vybraný klub:</b> ' + myClub + ' (' + getClubStrength(myClub) + ') • ' + getSelectedLeague() + '</div>' +
       '<div><b>Kalendár — Deň ' + dayNum + ' (' + kind + ')</b></div>' +
       '<div style="margin:4px 0;">' + dayNote + '</div>' +
       '<div style="margin:6px 0;font-size:12px;">Poradie dní: Zápas → Tréning → Voľný deň → Tréning → Zápas</div>' +
